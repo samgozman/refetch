@@ -213,7 +213,7 @@ func (fr *fetcher) get(ctx context.Context, url string, mode renderMode) (fetch.
 		for _, a := range p.Attempts {
 			err := fr.st.RecordAttempt(context.WithoutCancel(ctx), store.Attempt{
 				Time: time.Now(), FetchID: id, Via: fr.via, URL: a.URL, Client: a.Client, Outcome: a.Outcome,
-				Status: a.Status, Bytes: a.Bytes, Duration: a.Duration, Error: a.Err,
+				Status: a.Status, Bytes: a.Bytes, Duration: a.Duration, Error: a.Err, Version: strings.TrimPrefix(buildVersion(), "v"),
 			})
 			if err != nil && fr.stderr != nil {
 				_, _ = fmt.Fprintln(fr.stderr, "refetch: could not record a fetch step:", err)
@@ -450,6 +450,8 @@ func (fr *fetcher) renderAttempt(ctx context.Context, url, host string) (fetch.A
 		a.Outcome, a.Err = fetch.OutcomeTimeout, err.Error()
 	case err != nil:
 		a.Outcome, a.Err = fetch.OutcomeError, err.Error()
+	case fetch.BlockPage(rp.DOM):
+		a.Outcome, a.Err = fetch.OutcomeRefused, "headless Chrome got the site's block page"
 	case fetch.Challenge(http.StatusOK, rp.DOM):
 		a.Outcome, a.Err = fetch.OutcomeChallenge, "headless Chrome got the challenge page too"
 	case fetch.EmptyRendered(rp.DOM):

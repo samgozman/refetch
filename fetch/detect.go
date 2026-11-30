@@ -37,6 +37,26 @@ func Challenge(status int, body []byte) bool {
 	return len([]rune(Text(body, "text/html"))) < maxChallengeText
 }
 
+// blockMarkers: Cloudflare, Imperva, F5 BIG-IP (served with HTTP 200).
+var blockMarkers = []string{
+	"sorry, you have been blocked", "request unsuccessful. incapsula incident id",
+	"the requested url was rejected. please consult with your administrator",
+}
+
+// BlockPage reports a firewall's refusal page, which neither headless
+// Chrome nor waiting gets past (Akamai's names a reference number).
+func BlockPage(body []byte) bool {
+	if len(body) > 256<<10 {
+		return false
+	}
+	lower := strings.ToLower(string(body))
+	akamai := strings.Contains(lower, "you don't have permission to access") && strings.Contains(lower, "reference #")
+	if !akamai && !slices.ContainsFunc(blockMarkers, func(m string) bool { return strings.Contains(lower, m) }) {
+		return false
+	}
+	return len([]rune(Text(body, "text/html"))) < maxChallengeText
+}
+
 var mountPoint = regexp.MustCompile(`(?i)<div[^>]+id=["']?(root|app|__next|__nuxt|svelte|main)["']?[^>]*>\s*</div>|<app-root[^>]*>\s*</app-root>`)
 
 var jsNotices = []string{

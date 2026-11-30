@@ -73,6 +73,9 @@ func (r Report) WriteText(w io.Writer, h Header) {
 		line(0, "Fetches (fetch_page and refetch get)", f.Total, "median "+millis(f.MedianMS))
 		line(1, "ok", f.OK, breakdown(okBy))
 		line(1, "failed", f.Total-f.OK, breakdown(f.FailedBy))
+		if len(f.ByVersion) > 1 {
+			line(1, "by refetch version", f.Total, breakdown(f.ByVersion))
+		}
 	}
 
 	if hd := r.Headless; hd.Needed > 0 {

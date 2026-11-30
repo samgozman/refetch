@@ -185,3 +185,25 @@ func TestWaybackStep(t *testing.T) {
 		}
 	}
 }
+
+func TestFetchesByVersion(t *testing.T) {
+	t0 := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	at := func(id, version string) store.Attempt {
+		return store.Attempt{Time: t0, FetchID: id, URL: "https://x.com/" + id, Host: "x.com", Client: "chrome_like", Outcome: "ok", Version: version}
+	}
+	r := Build(nil, []store.Attempt{at("a", "0.6.0"), at("b", "0.6.0"), at("c", "")}, Options{Since: t0}, t0.Add(time.Minute))
+	if r.Fetches.ByVersion["0.6.0"] != 2 || r.Fetches.ByVersion["unrecorded"] != 1 {
+		t.Errorf("by version = %v", r.Fetches.ByVersion)
+	}
+	var buf bytes.Buffer
+	r.WriteText(&buf, Header{Version: "dev"})
+	if !strings.Contains(buf.String(), "by refetch version") || !strings.Contains(buf.String(), "0.6.0 2") {
+		t.Errorf("text lacks the version split:\n%s", buf.String())
+	}
+	r = Build(nil, []store.Attempt{at("a", "0.6.0")}, Options{Since: t0}, t0.Add(time.Minute))
+	buf.Reset()
+	r.WriteText(&buf, Header{Version: "dev"})
+	if strings.Contains(buf.String(), "by refetch version") {
+		t.Errorf("one version needs no split:\n%s", buf.String())
+	}
+}

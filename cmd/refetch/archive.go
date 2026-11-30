@@ -153,6 +153,9 @@ func (fr *fetcher) snapshot(ctx context.Context, url string) (fetch.Page, time.T
 	}
 	if strings.Contains(got.ContentType, "html") {
 		switch {
+		case fetch.BlockPage(got.Body):
+			got.Last.Outcome = fetch.OutcomeRefused
+			return got, ts, errors.New("the snapshot is a block page")
 		case fetch.Challenge(http.StatusOK, got.Body):
 			got.Last.Outcome = fetch.OutcomeChallenge
 			return got, ts, errors.New("the snapshot is a challenge page")

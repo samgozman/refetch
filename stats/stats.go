@@ -54,6 +54,9 @@ type Fetches struct {
 	OKBy     map[string]int `json:"ok_by,omitempty"`
 	FailedBy map[string]int `json:"failed_by,omitempty"`
 	MedianMS int64          `json:"median_ms"`
+	// ByVersion counts fetches by the refetch version that ran them: a
+	// session keeps the version it started with after an update.
+	ByVersion map[string]int `json:"by_version,omitempty"`
 }
 
 // Headless counts the headless Chrome step: needed whenever the HTTP clients
@@ -133,6 +136,7 @@ type fetch struct {
 	headlessMS int64
 	last       string // the last HTTP client outcome
 	wayback    string // the Wayback Machine step's outcome; "" when it did not run
+	version    string // the refetch that ran it; "" before versions were recorded
 }
 
 // stepTwoWhy names a failed headless step for the still-failed breakdown.
@@ -298,7 +302,7 @@ func groupFetches(attempts []store.Attempt) []fetch {
 		if !ok {
 			i = len(out)
 			idx[a.FetchID] = i
-			out = append(out, fetch{url: a.URL, host: a.Host})
+			out = append(out, fetch{url: a.URL, host: a.Host, version: a.Version})
 		}
 		f := &out[i]
 		f.end = a.Time
@@ -340,10 +344,11 @@ func matchFetch(fetches []fetch, call store.ToolCall) fetch {
 }
 
 func summarize(fetches []fetch) Fetches {
-	s := Fetches{OKBy: map[string]int{}, FailedBy: map[string]int{}}
+	s := Fetches{OKBy: map[string]int{}, FailedBy: map[string]int{}, ByVersion: map[string]int{}}
 	var ds []int64
 	for _, f := range fetches {
 		s.Total++
+		s.ByVersion[cmp.Or(f.version, "unrecorded")]++
 		ds = append(ds, f.durationMS)
 		if f.ok {
 			s.OK++

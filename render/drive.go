@@ -30,6 +30,10 @@ const (
 	settlePoll      = 250 * time.Millisecond // how often the text is measured after load
 	settleMax       = 3 * time.Second        // the longest wait for the text to stop changing
 	recheckWait     = time.Second            // after a challenge or empty page, the wait for a reload
+	// challengeWait is how long a challenge gets to clear itself. One a
+	// browser passes is gone in a few seconds; the rest never clear, so the
+	// time left goes to the next step (Nov 2026: 0 of 5 cleared in 13 s).
+	challengeWait = 8 * time.Second
 )
 
 // blockedURLs are ad and analytics hosts: a page reads the same without
@@ -115,6 +119,7 @@ func (t *tab) load(ctx, pageCtx context.Context, rawURL string) (Page, error) {
 		return Page{}, fmt.Errorf("headless Chrome could not load the page: %s", nav.ErrorText)
 	}
 	t.frame = nav.FrameID
+	start := time.Now()
 	wait, stop := pageCtx, context.CancelFunc(func() {})
 	for round := 0; ; round++ {
 		_, err := t.c.waitEvent(wait, t.session, "Page.loadEventFired")
@@ -129,7 +134,11 @@ func (t *tab) load(ctx, pageCtx context.Context, rawURL string) (Page, error) {
 		}
 		t.settle(pageCtx)
 		p, err := t.snapshot(ctx)
-		if err != nil || pageCtx.Err() != nil || captchaWall(p.DOM) || !fetch.Challenge(http.StatusOK, p.DOM) && !fetch.EmptyRendered(p.DOM) {
+		challenge := fetch.Challenge(http.StatusOK, p.DOM)
+		switch {
+		case err != nil, pageCtx.Err() != nil, captchaWall(p.DOM), fetch.BlockPage(p.DOM),
+			challenge && time.Since(start) >= challengeWait,
+			!challenge && !fetch.EmptyRendered(p.DOM):
 			return p, err
 		}
 		wait, stop = context.WithTimeout(pageCtx, recheckWait)
