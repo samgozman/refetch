@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/samgozman/refetch/compare/v0.5.0...v0.5.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* tell stale sessions to reload, skip unclearable challenges and block pages ([d385c32](https://github.com/samgozman/refetch/commit/d385c324a5f82e9f8b9b217c56feda0b212a66f6))
+
 ## [0.5.0](https://github.com/samgozman/refetch/compare/v0.4.0...v0.5.0) (2026-11-24)
 
 
