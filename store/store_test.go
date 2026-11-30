@@ -182,3 +182,59 @@ func TestNeedsRender(t *testing.T) {
 		}
 	}
 }
+
+func TestUpgradeAddsVersions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.db")
+	old := strings.NewReplacer(",\n\tversion     TEXT NOT NULL DEFAULT ''", "", ",\n\tversion  TEXT NOT NULL DEFAULT ''", "",
+		"user_version = 2", "user_version = 1").Replace(schema)
+	if strings.Contains(old, "\tversion ") || !strings.Contains(old, "user_version = 1") {
+		t.Fatal("could not derive the version 1 schema")
+	}
+	s, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(t.Context(), "DROP TABLE tool_calls; DROP TABLE attempts; DROP TABLE daily;"+old); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+
+	var wg sync.WaitGroup // several hooks and servers open the old file at once
+	errs := make(chan error, 4)
+	for range 4 {
+		wg.Go(func() {
+			s, err := Open(t.Context(), path)
+			if err == nil {
+				err = s.Close()
+			}
+			errs <- err
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err = Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	now := time.Now()
+	if err := s.RecordAttempt(t.Context(), Attempt{Time: now, FetchID: "f", Via: "mcp", URL: "https://a.example/", Client: "chrome_like", Outcome: "ok", Version: "0.6.0"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordCall(t.Context(), ToolCall{Time: now, ToolUseID: "u", Tool: "WebFetch", URL: "https://a.example/", Outcome: "ok", Version: "0.6.0"}); err != nil {
+		t.Fatal(err)
+	}
+	as, err := s.Attempts(t.Context(), time.Time{})
+	if err != nil || len(as) != 1 || as[0].Version != "0.6.0" {
+		t.Errorf("attempts after the upgrade: %+v, %v", as, err)
+	}
+	cs, err := s.Calls(t.Context(), time.Time{})
+	if err != nil || len(cs) != 1 || cs[0].Version != "0.6.0" {
+		t.Errorf("calls after the upgrade: %+v, %v", cs, err)
+	}
+}

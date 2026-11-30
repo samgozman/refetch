@@ -96,6 +96,11 @@ unless you turn it on: `/plugin` → Marketplaces → refetch → Enable
 auto-update. New versions load on the next launch or `/reload-plugins`. To
 update by hand, run `claude plugin update refetch@refetch`.
 
+A session that was open during an update keeps running the version it
+started with. refetch says so when that session starts a new conversation
+and when a fetch fails, and `refetch doctor` reports it. `refetch stats`
+splits fetches by refetch version when more than one shows up.
+
 ### Check the setup
 
 Ask Claude to run `refetch doctor`, or run it yourself. It checks the

@@ -156,6 +156,10 @@ func (f *Fetcher) try(ctx context.Context, p *Page, client, rawURL string) error
 			a.Outcome = OutcomeTimeout
 		}
 		a.Err = err.Error()
+	case BlockPage(body):
+		// Before Challenge: Cloudflare's block page carries challenge markers.
+		a.Outcome = OutcomeRefused
+		err = blockedError(fmt.Sprintf("refused (block page, HTTP %d, %s client)", status, client))
 	case strings.EqualFold(r.mitigated, "challenge") || Challenge(status, body):
 		a.Outcome = OutcomeChallenge
 		err = blockedError(fmt.Sprintf("challenge page (HTTP %d, %s client)", status, client))

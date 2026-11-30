@@ -57,6 +57,16 @@ const (
 		"tool_input":{"url":"https://news.example.com/a"},"tool_response":[{"type":"text","text":"Source: ..."}]}`
 	fetchPageFail = `{"session_id":"s1","hook_event_name":"PostToolUseFailure","tool_name":"mcp__plugin_refetch_refetch__fetch_page","tool_use_id":"t12",
 		"tool_input":{"url":"https://c.example.com/"},"error":"could not read https://c.example.com/: refused (HTTP 403, chrome_like client)"}`
+	webFetchLimit = `{"session_id":"s1","hook_event_name":"PostToolUseFailure","tool_name":"WebFetch","tool_use_id":"t17",
+		"tool_input":{"url":"https://commons.example.org/wiki/File:Logo.svg"},"error":"You've hit your 5-hour limit · resets 11pm (Asia/Tbilisi)"}`
+	webFetchClassifier = `{"session_id":"s1","hook_event_name":"PostToolUseFailure","tool_name":"WebFetch","tool_use_id":"t18",
+		"tool_input":{"url":"https://www.example.co.il/"},"error":"The server-side auto mode classifier gave no verdict for WebFetch: another call in this response was changed."}`
+	webFetchTinyJSON = `{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"WebFetch","tool_use_id":"t19",
+		"tool_input":{"url":"https://commons.example.org/w/api.php?action=query&list=search&format=json&srsearch=x"},
+		"tool_response":{"bytes":120,"code":200,"codeText":"OK","result":"The search returned no results.","durationMs":300,"url":"https://commons.example.org/w/api.php"}}`
+	webFetchTinyHTML = `{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"WebFetch","tool_use_id":"t20",
+		"tool_input":{"url":"https://shell.example.com/"},
+		"tool_response":{"bytes":120,"code":200,"codeText":"OK","result":"There is nothing on the page.","durationMs":300,"url":"https://shell.example.com/"}}`
 	sessionStart = `{"session_id":"s1","hook_event_name":"SessionStart","source":"startup"}`
 	bashPost     = `{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"t13","tool_input":{"command":"ls"},"tool_response":{"stdout":"x"}}`
 )
@@ -94,6 +104,10 @@ func TestHookNudges(t *testing.T) {
 		{"WebFetch empty summary", webFetchEmpty, []string{"page came back empty"}},
 		{"WebFetch timeout", webFetchTimeout, []string{"(timeout of 60000ms exceeded)"}},
 		{"WebFetch pre", webFetchPre, nil},
+		{"WebFetch usage limit", webFetchLimit, nil},
+		{"WebFetch auto mode classifier", webFetchClassifier, nil},
+		{"WebFetch tiny JSON", webFetchTinyJSON, nil},
+		{"WebFetch tiny HTML", webFetchTinyHTML, []string{"page needs JavaScript"}},
 		{"ctx 403", ctx403, []string{"ctx_fetch_and_index could not read https://c.example.com/ (HTTP 403)", "save: true"}},
 		{"ctx challenge preview", ctxChallenge, []string{"https://d.example.com/ (challenge or block page)"}},
 		{"ctx empty page", ctxJS, []string{"nearly empty"}},
@@ -130,6 +144,7 @@ func TestHookNudges(t *testing.T) {
 		"t1": store.CallFailed, "t2": store.CallFailed, "t3": store.CallFailed, "t4": store.CallOK, "t5": store.CallFailed,
 		"t6": store.CallStarted, "t7": store.CallFailed, "t10#0": store.CallOK, "t10#1": store.CallFailed,
 		"t11": store.CallOK, "t12": store.CallFailed, "t14": store.CallOK,
+		"t17": store.CallDenied, "t18": store.CallDenied, "t19": store.CallOK, "t20": store.CallFailed,
 	}
 	for id, want := range checks {
 		if byID[id].Outcome != want {
@@ -143,7 +158,7 @@ func TestHookNudges(t *testing.T) {
 		t.Error("Bash must not be recorded")
 	}
 	r := stats.Build(calls, nil, stats.Options{}, time.Now())
-	if r.Failed != 10 || r.PickedUp != 2 || r.Resolved != 1 || r.StillFailed != 1 {
+	if r.Failed != 11 || r.PickedUp != 2 || r.Resolved != 1 || r.StillFailed != 1 {
 		t.Errorf("funnel from hook rows: %+v", r)
 	}
 }

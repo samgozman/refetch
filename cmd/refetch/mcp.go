@@ -64,7 +64,11 @@ func newServer(fr *fetcher, dataDir string) *mcp.Server {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in fetchInput) (*mcp.CallToolResult, any, error) {
 		text, err := fetchPage(ctx, fr, dataDir, in)
 		if err != nil {
-			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}, nil, nil //nolint:nilerr // a tool error result for Claude, not a protocol error
+			msg := err.Error()
+			if note := staleNote(); note != "" {
+				msg += "\n" + note
+			}
+			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: msg}}}, nil, nil
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
 	})
