@@ -41,6 +41,7 @@ type ToolCall struct {
 	Outcome   string
 	Error     string // first 300 characters
 	CCVersion string // Claude Code version
+	Version   string // refetch's version
 }
 
 // Attempt is one step inside a fetch_page call (or refetch get).
@@ -56,6 +57,7 @@ type Attempt struct {
 	Bytes    int
 	Duration time.Duration
 	Error    string // first 300 characters
+	Version  string // refetch's version
 }
 
 // Store is an open events.db.
@@ -75,7 +77,8 @@ CREATE TABLE IF NOT EXISTS tool_calls (
 	host        TEXT NOT NULL DEFAULT '',
 	outcome     TEXT NOT NULL,
 	error       TEXT NOT NULL DEFAULT '',
-	cc_version  TEXT NOT NULL DEFAULT ''
+	cc_version  TEXT NOT NULL DEFAULT '',
+	version     TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS tool_calls_ts ON tool_calls(ts);
 CREATE UNIQUE INDEX IF NOT EXISTS tool_calls_use ON tool_calls(tool_use_id) WHERE tool_use_id != '';
@@ -91,7 +94,8 @@ CREATE TABLE IF NOT EXISTS attempts (
 	status   INTEGER NOT NULL DEFAULT 0,
 	bytes    INTEGER NOT NULL DEFAULT 0,
 	ms       INTEGER NOT NULL DEFAULT 0,
-	error    TEXT NOT NULL DEFAULT ''
+	error    TEXT NOT NULL DEFAULT '',
+	version  TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS attempts_ts ON attempts(ts);
 CREATE TABLE IF NOT EXISTS daily (
@@ -103,7 +107,7 @@ CREATE TABLE IF NOT EXISTS daily (
 	n       INTEGER NOT NULL,
 	PRIMARY KEY (day, kind, name, outcome, host)
 );
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 `
 
 // Path is events.db inside dir.
@@ -133,6 +137,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	return &Store{db: db, path: path}, nil
 }
 
+// addVersion adds the version columns to a version 1 file. Each ALTER may
+// race another process's; a column already there counts as added.
+var addVersion = []string{
+	`ALTER TABLE tool_calls ADD COLUMN version TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE attempts ADD COLUMN version TEXT NOT NULL DEFAULT ''`,
+	`PRAGMA user_version = 2`,
+}
+
 // migrate applies the schema unless it is already there. Several processes
 // (hooks and MCP servers of parallel sessions) can create the file at the
 // same moment, and setting up a new file can return SQLITE_BUSY without
@@ -141,10 +153,15 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	var err error
 	for try := range 20 {
 		var v int
-		if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err == nil && v >= 1 {
+		if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err == nil && v >= 2 {
 			return nil
 		}
-		if err == nil {
+		switch {
+		case err == nil && v == 1:
+			if err = upgrade(ctx, db); err == nil {
+				return nil
+			}
+		case err == nil:
 			if _, err = db.ExecContext(ctx, schema); err == nil {
 				return nil
 			}
@@ -161,6 +178,15 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	return err
 }
 
+func upgrade(ctx context.Context, db *sql.DB) error {
+	for _, q := range addVersion {
+		if _, err := db.ExecContext(ctx, q); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+	}
+	return nil
+}
+
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
@@ -172,13 +198,14 @@ func (s *Store) File() string { return s.path }
 func (s *Store) RecordCall(ctx context.Context, c ToolCall) error {
 	c.URL, c.Host = NormalizeURL(c.URL)
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO tool_calls (ts, session_id, tool_use_id, tool, url, host, outcome, error, cc_version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO tool_calls (ts, session_id, tool_use_id, tool, url, host, outcome, error, cc_version, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (tool_use_id) WHERE tool_use_id != '' DO UPDATE SET
 			outcome = excluded.outcome, error = excluded.error,
 			url = CASE WHEN excluded.url != '' THEN excluded.url ELSE url END,
-			host = CASE WHEN excluded.host != '' THEN excluded.host ELSE host END`,
-		ms(c.Time), c.SessionID, c.ToolUseID, c.Tool, c.URL, c.Host, c.Outcome, clip(scrubURLs(c.Error)), c.CCVersion)
+			host = CASE WHEN excluded.host != '' THEN excluded.host ELSE host END,
+			version = excluded.version`,
+		ms(c.Time), c.SessionID, c.ToolUseID, c.Tool, c.URL, c.Host, c.Outcome, clip(scrubURLs(c.Error)), c.CCVersion, c.Version)
 	return err
 }
 
@@ -186,16 +213,16 @@ func (s *Store) RecordCall(ctx context.Context, c ToolCall) error {
 func (s *Store) RecordAttempt(ctx context.Context, a Attempt) error {
 	a.URL, a.Host = NormalizeURL(a.URL)
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO attempts (ts, fetch_id, via, url, host, client, outcome, status, bytes, ms, error)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ms(a.Time), a.FetchID, a.Via, a.URL, a.Host, a.Client, a.Outcome, a.Status, a.Bytes, a.Duration.Milliseconds(), clip(scrubURLs(a.Error)))
+		INSERT INTO attempts (ts, fetch_id, via, url, host, client, outcome, status, bytes, ms, error, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		ms(a.Time), a.FetchID, a.Via, a.URL, a.Host, a.Client, a.Outcome, a.Status, a.Bytes, a.Duration.Milliseconds(), clip(scrubURLs(a.Error)), a.Version)
 	return err
 }
 
 // Calls returns the tool calls since t, oldest first.
 func (s *Store) Calls(ctx context.Context, since time.Time) ([]ToolCall, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT ts, session_id, tool_use_id, tool, url, host, outcome, error, cc_version
+		SELECT ts, session_id, tool_use_id, tool, url, host, outcome, error, cc_version, version
 		FROM tool_calls WHERE ts >= ? ORDER BY ts, id`, since.UnixMilli())
 	if err != nil {
 		return nil, err
@@ -205,7 +232,7 @@ func (s *Store) Calls(ctx context.Context, since time.Time) ([]ToolCall, error) 
 	for rows.Next() {
 		var c ToolCall
 		var ts int64
-		if err := rows.Scan(&ts, &c.SessionID, &c.ToolUseID, &c.Tool, &c.URL, &c.Host, &c.Outcome, &c.Error, &c.CCVersion); err != nil {
+		if err := rows.Scan(&ts, &c.SessionID, &c.ToolUseID, &c.Tool, &c.URL, &c.Host, &c.Outcome, &c.Error, &c.CCVersion, &c.Version); err != nil {
 			return nil, err
 		}
 		c.Time = time.UnixMilli(ts)
@@ -217,7 +244,7 @@ func (s *Store) Calls(ctx context.Context, since time.Time) ([]ToolCall, error) 
 // Attempts returns the attempts since t, oldest first.
 func (s *Store) Attempts(ctx context.Context, since time.Time) ([]Attempt, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT ts, fetch_id, via, url, host, client, outcome, status, bytes, ms, error
+		SELECT ts, fetch_id, via, url, host, client, outcome, status, bytes, ms, error, version
 		FROM attempts WHERE ts >= ? ORDER BY ts, id`, since.UnixMilli())
 	if err != nil {
 		return nil, err
@@ -227,7 +254,7 @@ func (s *Store) Attempts(ctx context.Context, since time.Time) ([]Attempt, error
 	for rows.Next() {
 		var a Attempt
 		var ts, dur int64
-		if err := rows.Scan(&ts, &a.FetchID, &a.Via, &a.URL, &a.Host, &a.Client, &a.Outcome, &a.Status, &a.Bytes, &dur, &a.Error); err != nil {
+		if err := rows.Scan(&ts, &a.FetchID, &a.Via, &a.URL, &a.Host, &a.Client, &a.Outcome, &a.Status, &a.Bytes, &dur, &a.Error, &a.Version); err != nil {
 			return nil, err
 		}
 		a.Time, a.Duration = time.UnixMilli(ts), time.Duration(dur)*time.Millisecond

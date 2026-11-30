@@ -76,7 +76,7 @@ func archiveCheck(cfg config.Config) check {
 
 func versionCheck() check {
 	bin := buildVersion()
-	plugin := os.Getenv("REFETCH_PLUGIN_VERSION")
+	plugin, newer := os.Getenv("REFETCH_PLUGIN_VERSION"), newerPlugin()
 	switch {
 	case plugin == "":
 		return check{true, "version", "refetch " + bin + " (not run through the plugin)"}
@@ -84,6 +84,8 @@ func versionCheck() check {
 		return check{true, "version", "refetch " + bin + ", with the plugin files of a development checkout"}
 	case strings.TrimPrefix(bin, "v") != plugin:
 		return check{false, "version", fmt.Sprintf("binary %s, plugin %s: run /reload-plugins, or check REFETCH_BIN", bin, plugin)}
+	case newer != "":
+		return check{false, "version", fmt.Sprintf("this session runs refetch %s, but %s is installed: run /reload-plugins or restart Claude Code", plugin, newer)}
 	}
 	return check{true, "version", "refetch " + bin + ", same as the plugin"}
 }
@@ -103,15 +105,15 @@ var (
 // GitHub is not a setup problem, so it never fails the check.
 func updateCheck(ctx context.Context) check {
 	current := cmp.Or(os.Getenv("REFETCH_PLUGIN_VERSION"), strings.TrimPrefix(buildVersion(), "v"))
-	cur, ok := minorVersion(current)
-	if !ok || current == "0.0.0" { // a checkout of main; only releases set a version
+	cur, ok := releaseVersion(current)
+	if !ok { // a checkout of main; only releases set a version
 		return check{true, "updates", "not checked for a development build"}
 	}
 	latest, err := latestRelease(ctx)
 	if err != nil {
 		return check{true, "updates", "could not check for a newer release: " + err.Error()}
 	}
-	lat, ok := minorVersion(latest)
+	lat, ok := releaseVersion(latest)
 	switch {
 	case !ok:
 		return check{true, "updates", "could not read the latest release " + strconv.Quote(latest)}
@@ -146,26 +148,6 @@ func latestRelease(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return strings.TrimPrefix(rel.Tag, "v"), nil
-}
-
-// minorVersion parses the major and minor numbers of a release version
-// such as 1.2.3; development and snapshot builds do not parse.
-func minorVersion(v string) ([2]int, bool) {
-	parts := strings.Split(v, ".")
-	if len(parts) != 3 {
-		return [2]int{}, false
-	}
-	var out [2]int
-	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return [2]int{}, false
-		}
-		if i < 2 {
-			out[i] = n
-		}
-	}
-	return out, true
 }
 
 func configCheck() check {

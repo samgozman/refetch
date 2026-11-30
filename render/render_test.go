@@ -36,6 +36,11 @@ func site(t *testing.T) *httptest.Server {
 			_, _ = w.Write([]byte(`<html><head><title>Just a moment...</title></head><body>
 				<script>document.cookie="cleared=1; path=/"; setTimeout(function(){location.reload()}, 200)</script>
 				</body></html>`))
+		case "/stuck": // a challenge that never clears
+			_, _ = w.Write([]byte(`<html><head><title>Just a moment...</title></head><body><p>Checking your browser.</p></body></html>`))
+		case "/blocked":
+			_, _ = w.Write([]byte(`<html><head><title>Attention Required! | Cloudflare</title></head><body>
+				<h1>Sorry, you have been blocked</h1><p>You are unable to access this site.</p></body></html>`))
 		case "/loading": // an iframe that never loads holds back the load event
 			_, _ = w.Write([]byte(`<html><body><h1>Secret word: fig</h1><p>From the orchard notes.</p><iframe src="/hang"></iframe></body></html>`))
 		case "/tracked":
@@ -129,6 +134,19 @@ func TestRenderJavaScriptAndChallenge(t *testing.T) {
 		}
 	}
 	t.Logf("refused %d dials outside the test machine", outside.Load())
+}
+
+func TestRenderGivesUpOnStuckChallenges(t *testing.T) {
+	chrome := chromeOrSkip(t)
+	srv := site(t)
+	r := &Renderer{Chrome: chrome, Timeout: 30 * time.Second, dial: loopbackDial}
+	for path, limit := range map[string]time.Duration{"/stuck": challengeWait + 8*time.Second, "/blocked": 8 * time.Second} {
+		start := time.Now()
+		p, err := r.Render(t.Context(), srv.URL+path)
+		if took := time.Since(start); err != nil || took > limit || len(p.DOM) == 0 {
+			t.Errorf("%s: took %s (limit %s with a 30s timeout), err %v", path, took, limit, err)
+		}
+	}
 }
 
 func TestRenderGoesThroughThePublicOnlyDialer(t *testing.T) {

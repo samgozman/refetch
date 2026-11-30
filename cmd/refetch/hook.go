@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	neturl "net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -109,6 +110,9 @@ func (h *hooker) handle(ctx context.Context, in hookInput) string {
 			h.debug(h.st.Rollup(ctx, h.now.Add(-store.Retention)))
 		}
 		prunePages(config.DataDir(), savedPagesAge)
+		if note := staleNote(); note != "" {
+			return standingGuidance + "\n" + note
+		}
 		return standingGuidance
 	case "PreToolUse":
 		if isRead(in.Tool) {
@@ -121,15 +125,21 @@ func (h *hooker) handle(ctx context.Context, in hookInput) string {
 	default:
 		return ""
 	}
+	if !stats.IsFetchPage(in.Tool) && !isRead(in.Tool) {
+		return ""
+	}
+	if in.Event == "PostToolUseFailure" && harnessError.MatchString(in.Error) {
+		for id, u := range readURLs(in) {
+			h.record(ctx, in, id, u, store.CallDenied, in.Error)
+		}
+		return ""
+	}
 	if stats.IsFetchPage(in.Tool) {
 		outcome, why := store.CallOK, ""
 		if in.Event == "PostToolUseFailure" {
 			outcome, why = store.CallFailed, in.Error
 		}
 		h.record(ctx, in, in.ToolUseID, in.Input.URL, outcome, why)
-		return ""
-	}
-	if !isRead(in.Tool) {
 		return ""
 	}
 	failed := detect(in)
@@ -160,7 +170,7 @@ func (h *hooker) recordAs(ctx context.Context, tool string, in hookInput, id, ur
 		return
 	}
 	h.debug(h.st.RecordCall(ctx, store.ToolCall{
-		Time: h.now, SessionID: in.SessionID, ToolUseID: id, Tool: tool, URL: url, Outcome: outcome, Error: why,
+		Time: h.now, SessionID: in.SessionID, ToolUseID: id, Tool: tool, URL: url, Outcome: outcome, Error: why, Version: strings.TrimPrefix(buildVersion(), "v"),
 	}))
 }
 
@@ -178,6 +188,12 @@ func readURLs(in hookInput) map[string]string {
 	}
 	return out
 }
+
+// harnessError matches a tool error from Claude Code itself (a usage limit,
+// a permission prompt the user declined, the auto mode classifier), which
+// says nothing about the page and is no failure for refetch to pick up.
+var harnessError = regexp.MustCompile(`(?i)hit your [^.]{0,30}limit|usage limit|auto mode classifier|` +
+	`doesn't want to proceed|tool use was rejected|permission to use|interrupted by (the )?user`)
 
 // summaryBlock matches the wording of a challenge or refusal page in the
 // text a read returned (WebFetch's summary or context-mode's preview).
@@ -245,7 +261,7 @@ func detect(in hookInput) []failure {
 			return []failure{{in.Input.URL, "HTTP 202, likely a bot challenge"}}
 		case r.Bytes < 128<<10 && summaryBlock.MatchString(r.Result):
 			return []failure{{in.Input.URL, "challenge or block page"}}
-		case r.Bytes > 0 && (r.Bytes < 256 || (r.Bytes < 16<<10 && summaryNeedsJS.MatchString(r.Result))):
+		case r.Bytes > 0 && (r.Bytes < 256 && !apiURL(in.Input.URL) || (r.Bytes < 16<<10 && summaryNeedsJS.MatchString(r.Result))):
 			return []failure{{in.Input.URL, "page needs JavaScript"}}
 		case r.Bytes < 64<<10 && summaryEmpty.MatchString(r.Result):
 			return []failure{{in.Input.URL, "page came back empty"}}
@@ -275,6 +291,20 @@ func detect(in hookInput) []failure {
 		return []failure{{in.Input.URL, "page came back nearly empty (needs JavaScript?)"}}
 	}
 	return nil
+}
+
+// apiURL reports an address that answers with data rather than a page (an
+// api host or path, a .json or .xml file, format=json): a reply of a few
+// bytes there is an empty result, not a JavaScript-only page.
+func apiURL(raw string) bool {
+	u, err := neturl.Parse(raw)
+	if err != nil {
+		return false
+	}
+	path := strings.ToLower(u.Path)
+	return strings.HasPrefix(strings.ToLower(u.Hostname()), "api.") || strings.Contains(path, "/api") ||
+		strings.HasSuffix(path, ".json") || strings.HasSuffix(path, ".xml") ||
+		strings.EqualFold(u.Query().Get("format"), "json")
 }
 
 func tinyIndex(text string) bool {

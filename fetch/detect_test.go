@@ -51,6 +51,45 @@ func TestDetectFixtures(t *testing.T) {
 	}
 }
 
+func TestBlockPage(t *testing.T) {
+	for name, want := range map[string]bool{
+		"cloudflare-block.html": true, "imperva-block.html": true, "f5-rejected.html": true,
+		"cloudflare-challenge.html": false, "datadome-captcha.html": false, "small-article.html": false,
+	} {
+		body, err := os.ReadFile(filepath.Join("testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := BlockPage(body); got != want {
+			t.Errorf("%s: BlockPage = %v", name, got)
+		}
+	}
+	akamai := []byte(`<HTML><HEAD><TITLE>Access Denied</TITLE></HEAD><BODY><H1>Access Denied</H1>` +
+		`You don't have permission to access "http://www.example.com/" on this server.<P>Reference #18.4f2e1302.1796013251.1a2b3c</BODY></HTML>`)
+	if !BlockPage(akamai) {
+		t.Error("Akamai's Access Denied is a block page")
+	}
+	article := []byte(`<html><body><article><h1>Why sites say "Sorry, you have been blocked"</h1><p>` +
+		strings.Repeat("A firewall shows that page when a request looks automated, and the reader sees nothing else. ", 40) +
+		`</p></article></body></html>`)
+	if BlockPage(article) {
+		t.Error("an article quoting a block page is not one")
+	}
+}
+
+func TestBlockPageOutcome(t *testing.T) {
+	const u = "https://www.example.co.il/"
+	body, err := os.ReadFile(filepath.Join("testdata", "f5-rejected.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &Fetcher{chrome: fake(map[string]page{u: {status: 200, body: string(body)}}, nil)}
+	p, err := f.Get(t.Context(), u)
+	if err == nil || p.Attempts[0].Outcome != OutcomeRefused {
+		t.Errorf("an F5 rejection served with HTTP 200: err = %v, attempts = %+v", err, p.Attempts)
+	}
+}
+
 func TestNeedsJSOutcome(t *testing.T) {
 	const u = "https://app.example.com/"
 	shell, err := os.ReadFile(filepath.Join("testdata", "react-shell.html"))
