@@ -117,4 +117,12 @@ run "$bin" "$@"
 # rewritten by the release job for every plugin version ("# <sha256>
 # <file>" lines).
 # BEGIN SHA256
+# 2ace55dd6910baede0d9921c4a72709920e40a9edcba353d0bf8142a739f87ef  refetch_0.5.1_darwin_amd64.tar.gz
+# 8212a4fb1d44fbcc6bdd940d5da8bb66bd4db9bfe85084d85b0b21eed8d2cc7b  refetch_0.5.1_darwin_amd64
+# 05b0c385aed94c51fc5c0680c2d8bf4f56b4b005a0934728ee8ffe8a7354284b  refetch_0.5.1_darwin_arm64.tar.gz
+# 213678cec2bbbb21956d6b4bf2da05e4c1e6b4bfe88cd50bce13fdcf9616bbce  refetch_0.5.1_darwin_arm64
+# e973ebb18f6e682037ce3ec9abc9ab85fe4463167b87ecaefc97a43abab82862  refetch_0.5.1_linux_amd64.tar.gz
+# 71c2069ec8fddf6b8526bdca63b870a593bc35b249a5c327c71757353409e634  refetch_0.5.1_linux_amd64
+# f955477573ef7cd34f25cd14f2fa6899c6c5a06609143df1697d91b72e3fc803  refetch_0.5.1_linux_arm64.tar.gz
+# c798ca918a2891788b79f9dd2b1ebc623fff419e787023c82b007f1655dfc811  refetch_0.5.1_linux_arm64
 # END SHA256
