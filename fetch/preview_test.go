@@ -71,3 +71,15 @@ func TestMarkdownLink(t *testing.T) {
 		t.Errorf("plain text has no links: %q", got)
 	}
 }
+
+func TestServedMarkdownLinks(t *testing.T) {
+	md := "See [the guide](/guide/setup), [next](./next.md#top \"Next\"), [top](#top), ![logo](/logo.png) and [the API](https://api.example.com/).\n" +
+		"[Run](javascript:alert(1)) [open](data:text/html,x) [mail](mailto:a@example.com) <a href=\"javascript:x()\">y</a>\n" +
+		"```md\n[kept](/as/written)\n```\n[ref]: /guide/ref\n"
+	want := "See [the guide](https://docs.example.com/guide/setup), [next](https://docs.example.com/v2/next.md#top \"Next\"), [top](#top), ![logo](https://docs.example.com/logo.png) and [the API](https://api.example.com/).\n" +
+		"[Run]() [open]() [mail](mailto:a@example.com) <a href=\"\">y</a>\n" +
+		"```md\n[kept](/as/written)\n```\n[ref]: https://docs.example.com/guide/ref\n"
+	if got := ServedMarkdown([]byte(md), "https://docs.example.com/v2/start.md"); string(got) != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
