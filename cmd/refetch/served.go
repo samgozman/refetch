@@ -17,8 +17,7 @@ const (
 )
 
 // viaPreview reads url as a chat app previewing the link does. On failure p
-// and the live error come back with the attempts added, so the hand-off
-// still explains the live failure.
+// and the live error come back, with the attempts added, for the hand-off.
 func (fr *fetcher) viaPreview(ctx context.Context, url string, p fetch.Page, liveErr error) (fetch.Page, error) {
 	ctx, cancel := context.WithTimeout(ctx, previewBudget)
 	defer cancel()
