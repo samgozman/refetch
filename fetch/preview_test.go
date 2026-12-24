@@ -97,6 +97,8 @@ func TestServedMarkdownLinkEvasions(t *testing.T) {
 		"[a](&#106;avascript:alert(1)) [b](javascript&colon;x)":     "[a]() [b]()",
 		"> [r]:javascript:x()":                                      "> [r]:",
 		"- [r]: /guide":                                             "- [r]: https://docs.example.com/guide",
+		`<a href=" javascript:x()">a</a>`:                           `<a href=" ">a</a>`,
+		"1. [r]: javascript:x()":                                    "1. [r]: ",
 		"[Note]: see below. [^1]: A footnote/aside.":                "[Note]: see below. [^1]: A footnote/aside.",
 		"``` a`b\n[a](javascript:x())\n":                            "``` a`b\n[a]()\n",
 		"```\n``` no\n[a](/kept)\n```\n[a](/b)\n":                   "```\n``` no\n[a](/kept)\n```\n[a](https://docs.example.com/b)\n",
