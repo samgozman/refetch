@@ -1,52 +1,94 @@
 package fetch
 
 import (
+	"html"
 	"net/url"
 	"regexp"
 	"strings"
 )
 
-// mdTarget matches a link's target in Markdown: after "](", in a reference
-// definition, or in an HTML tag; one level of parentheses may be in it.
-var mdTarget = regexp.MustCompile(`(\]\(\s*<?|^\s{0,3}\[[^\]]+\]:\s+<?|(?:href|src)=["']?)((?:[^\s()<>"']|\([^\s()]*\))+)`)
+const targetChars = `((?:[^\s()<>"']|\([^\s()]*\))+)`
+
+// Where Markdown and the HTML in it name a link's target: inline links and
+// attributes, reference definitions (their target needs a URL's
+// punctuation, as "[Note]: see below" is text) and autolinks.
+var (
+	mdInline   = regexp.MustCompile(`(?i)(\]\(\s*<?|(?:href|src|action)\s*=\s*["']?)` + targetChars)
+	mdRef      = regexp.MustCompile(`(?m)(^[ \t>*+\-]*\[[^\]^\n][^\]\n]*\]:\s*<?)([^\s<>]*[/:.#][^\s<>]*)`)
+	mdAutolink = regexp.MustCompile(`(<)([A-Za-z][A-Za-z0-9+.\-]{1,31}:[^\s<>]*)`)
+	mdFence    = regexp.MustCompile("^([ \t]*)(`{3,}|~{3,})([^\n]*)")
+)
 
 // ServedMarkdown is Markdown a site wrote, from address, with its links as
 // Markdown leaves a page's: absolute, and without a target unless that is
-// http, https or mailto. Code blocks stay as written.
+// http, https or mailto. Code blocks stay as written, and the whole stays
+// within MaxBytes.
 func ServedMarkdown(md []byte, address string) []byte {
 	base, err := url.Parse(address)
 	if err != nil {
-		return md
+		return nil
 	}
-	var b strings.Builder
-	fence := ""
+	s := &servedLinks{m: &markdown{base: base}, room: MaxBytes}
+	var out, text strings.Builder
+	fence, nested := "", false
+	flush := func() {
+		out.WriteString(s.clean(text.String(), nested))
+		text.Reset()
+	}
 	for line := range strings.Lines(string(md)) {
-		mark := strings.TrimSpace(line)
+		f := mdFence.FindStringSubmatch(line)
+		deep := len(f) > 0 && (len(f[1]) > 3 || strings.Contains(f[1], "\t"))
 		switch {
-		case fence != "":
-			if strings.HasPrefix(mark, fence) {
-				fence = ""
+		case fence == "" && f != nil && (f[2][0] == '~' || !strings.Contains(f[3], "`")):
+			flush()
+			fence, nested = f[2], deep
+		case fence != "" && f != nil && strings.HasPrefix(f[2], fence) && strings.TrimSpace(f[3]) == "" && deep == nested:
+			if nested {
+				text.WriteString(line)
+				flush()
+			} else {
+				out.WriteString(line)
 			}
-		case strings.HasPrefix(mark, "```"), strings.HasPrefix(mark, "~~~"):
-			fence = mark[:len(mark)-len(strings.TrimLeft(mark, mark[:1]))]
-		default:
-			line = mdTarget.ReplaceAllStringFunc(line, func(m string) string {
-				p := mdTarget.FindStringSubmatch(m)
-				return p[1] + servedTarget(p[2], base)
-			})
+			fence, nested = "", false
+			continue
 		}
-		b.WriteString(line)
+		if fence != "" && !nested {
+			out.WriteString(line)
+		} else {
+			text.WriteString(line)
+		}
 	}
-	return []byte(b.String())
+	flush()
+	got := out.String()
+	return []byte(strings.ToValidUTF8(got[:min(len(got), MaxBytes)], ""))
 }
 
-func servedTarget(target string, base *url.URL) string {
-	if strings.HasPrefix(target, "#") {
-		return target
+// servedLinks rewrites link targets; room is how much they may still grow.
+type servedLinks struct {
+	m    *markdown
+	room int
+}
+
+// clean rewrites the targets in text. A fence indented like a list item's
+// may be no fence to another reader, so its code loses only unsafe targets.
+func (s *servedLinks) clean(text string, code bool) string {
+	for _, re := range []*regexp.Regexp{mdInline, mdRef, mdAutolink} {
+		text = re.ReplaceAllStringFunc(text, func(match string) string {
+			p := re.FindStringSubmatch(match)
+			raw := html.UnescapeString(p[2])
+			if strings.HasPrefix(raw, "#") {
+				return match
+			}
+			if s.room <= 0 {
+				return p[1]
+			}
+			target := s.m.href(raw)
+			if code && target != "" {
+				return match
+			}
+			s.room -= len(target)
+			return p[1] + target
+		})
 	}
-	u, err := base.Parse(target)
-	if err != nil || u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "mailto" {
-		return ""
-	}
-	return u.String()
+	return text
 }
