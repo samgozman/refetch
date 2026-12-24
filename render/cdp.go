@@ -30,6 +30,7 @@ type cdp struct {
 	err     error         // why it ended, set before done closes
 
 	attached func(params jsontext.Value) // called, in its own goroutine, for each Target.attachedToTarget
+	answered func(params jsontext.Value) // called, between messages, for each Network.responseReceived
 }
 
 type message struct {
@@ -76,6 +77,9 @@ func (c *cdp) read(r io.Reader) {
 		if in.ID == 0 {
 			if in.Method == "Target.attachedToTarget" && c.attached != nil {
 				go c.attached(in.Params)
+			}
+			if in.Method == "Network.responseReceived" && c.answered != nil {
+				c.answered(in.Params)
 			}
 			if watched[in.Method] {
 				select {

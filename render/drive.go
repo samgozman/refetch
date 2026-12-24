@@ -18,10 +18,12 @@ import (
 )
 
 // Page is what headless Chrome read: the DOM after the page's scripts ran
-// (at most fetch.MaxBytes), and the address the page ended on.
+// (at most fetch.MaxBytes), the address the page ended on, and the HTTP
+// status it came with (0 when unknown).
 type Page struct {
-	DOM []byte
-	URL string
+	DOM    []byte
+	URL    string
+	Status int
 }
 
 // Timing of a render within its timeout.
@@ -30,10 +32,14 @@ const (
 	settlePoll      = 250 * time.Millisecond // how often the text is measured after load
 	settleMax       = 3 * time.Second        // the longest wait for the text to stop changing
 	recheckWait     = time.Second            // after a challenge or empty page, the wait for a reload
-	// challengeWait is how long a challenge gets to clear itself. One a
-	// browser passes is gone in a few seconds; the rest never clear, so the
-	// time left goes to the next step (Nov 2026: 0 of 5 cleared in 13 s).
-	challengeWait = 8 * time.Second
+	// defaultLoadWait is how long a page gets to load, or to show any text;
+	// one that never finishes is read as it is by then.
+	defaultLoadWait = 12 * time.Second
+	// defaultChallengeWait is how long a challenge gets to clear itself.
+	// Cloudflare's cleared 12 to 17 s in, and one that had not by then never
+	// did (Dec 2026: 14 of 15 tries on three sites, against 0 of 9 in 8 s).
+	defaultChallengeWait = 18 * time.Second
+	clearedWait          = 5 * time.Second // for the page behind a cleared challenge or a blank page to load
 )
 
 // blockedURLs are ad and analytics hosts: a page reads the same without
@@ -56,8 +62,12 @@ type tab struct {
 	session string
 	frame   string
 
+	loadWait, challengeWait time.Duration
+
 	mu       sync.Mutex
 	override map[string]any // the user agent and client hints every target gets
+	target   string         // the tab's id
+	status   int            // the HTTP status of its document
 
 	altLanguage bool // Accept-Language from the override, not --accept-lang
 }
@@ -65,7 +75,7 @@ type tab struct {
 // drive loads rawURL in a new tab and reads its DOM: after the load event,
 // a few scrolls for content that loads into view, and once the text stops
 // changing, or at the deadline, whatever the page holds by then. A page
-// still loading at the deadline is read as it is. A challenge or empty
+// still loading after loadWait is read as it is. A challenge or empty
 // page gets another look, in case it reloads itself. A captcha wall, which
 // never clears by itself, gets one more try in a new tab whose request
 // headers differ in where Accept-Language sits (see userAgent).
@@ -120,7 +130,8 @@ func (t *tab) load(ctx, pageCtx context.Context, rawURL string) (Page, error) {
 	}
 	t.frame = nav.FrameID
 	start := time.Now()
-	wait, stop := pageCtx, context.CancelFunc(func() {})
+	emptyBy := start.Add(t.loadWait)
+	wait, stop := context.WithTimeout(pageCtx, t.loadWait)
 	for round := 0; ; round++ {
 		_, err := t.c.waitEvent(wait, t.session, "Page.loadEventFired")
 		waited := wait.Err()
@@ -128,20 +139,81 @@ func (t *tab) load(ctx, pageCtx context.Context, rawURL string) (Page, error) {
 		if err != nil && waited == nil {
 			return Page{}, err
 		}
-		if round == 0 {
-			var done bool
-			_ = t.evaluate(pageCtx, scrollJS, &done)
-		}
-		t.settle(pageCtx)
-		p, err := t.snapshot(ctx)
+		p, err := t.read(ctx, pageCtx, round == 0)
 		challenge := fetch.Challenge(http.StatusOK, p.DOM)
+		empty := !challenge && fetch.EmptyRendered(p.DOM)
 		switch {
 		case err != nil, pageCtx.Err() != nil, captchaWall(p.DOM), fetch.BlockPage(p.DOM),
-			challenge && time.Since(start) >= challengeWait,
-			!challenge && !fetch.EmptyRendered(p.DOM):
+			challenge && time.Since(start) >= t.challengeWait,
+			empty && time.Now().After(emptyBy),
+			!challenge && !empty && round == 0 && (waited != nil || t.complete(pageCtx)):
 			return p, err
+		case !challenge && !empty:
+			// Another document replaced a challenge or a blank page, and may have only begun to arrive.
+			t.loaded(pageCtx)
+			if full, err := t.read(ctx, pageCtx, true); err == nil {
+				return full, nil
+			}
+			return p, nil
+		case challenge:
+			emptyBy = time.Now().Add(t.loadWait)
 		}
 		wait, stop = context.WithTimeout(pageCtx, recheckWait)
+	}
+}
+
+// read takes the page as it is once its text holds still, scrolled through
+// first if scroll is set.
+func (t *tab) read(ctx, pageCtx context.Context, scroll bool) (Page, error) {
+	if scroll {
+		var done bool
+		_ = t.evaluate(pageCtx, scrollJS, &done)
+	}
+	t.settle(pageCtx)
+	return t.snapshot(ctx)
+}
+
+func (t *tab) complete(ctx context.Context) bool {
+	var state string
+	err := t.evaluate(ctx, "document.readyState", &state)
+	return err == nil && state == "complete"
+}
+
+// loaded waits until the document has loaded, for clearedWait at most.
+func (t *tab) loaded(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, clearedWait)
+	defer cancel()
+	tick := time.NewTicker(settlePoll)
+	defer tick.Stop()
+	for {
+		if t.complete(ctx) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// answered notes the HTTP status of the page's own document; a tab's main
+// frame has the tab's id.
+func (t *tab) answered(params jsontext.Value) {
+	var ev struct {
+		Type     string `json:"type"`
+		FrameID  string `json:"frameId"`
+		Response struct {
+			Status int `json:"status"`
+		} `json:"response"`
+	}
+	if json.Unmarshal(params, &ev) != nil || ev.Type != "Document" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if ev.FrameID == t.target {
+		t.status = ev.Response.Status
 	}
 }
 
@@ -167,7 +239,7 @@ func (t *tab) open(ctx context.Context) error {
 		return err
 	}
 	t.mu.Lock()
-	t.override = override
+	t.override, t.target, t.status = override, target.TargetID, 0
 	t.mu.Unlock()
 	return t.prepare(ctx, t.session, "page")
 }
@@ -358,7 +430,9 @@ func (t *tab) snapshot(ctx context.Context) (Page, error) {
 		return Page{}, err
 	}
 	dom := []byte(v.HTML)
-	return Page{DOM: dom[:min(len(dom), fetch.MaxBytes)], URL: v.URL}, nil
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return Page{DOM: dom[:min(len(dom), fetch.MaxBytes)], URL: v.URL, Status: t.status}, nil
 }
 
 // evaluate runs a JavaScript expression in an isolated world of the main
