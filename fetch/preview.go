@@ -65,7 +65,7 @@ func MarkdownLink(body []byte, contentType, pageURL string) string {
 			continue
 		}
 		u, err := base.Parse(attr(n, "href"))
-		if err == nil && u.Scheme == page.Scheme && u.Host == page.Host && !strings.HasSuffix(u.Path, "/llms.txt") {
+		if err == nil && u.Scheme == page.Scheme && u.Host == page.Host && !strings.HasSuffix(u.Path, "/llms.txt") && len(u.String()) <= maxLinkLen {
 			return u.String()
 		}
 	}

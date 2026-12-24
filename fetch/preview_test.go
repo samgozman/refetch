@@ -83,3 +83,37 @@ func TestServedMarkdownLinks(t *testing.T) {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
+
+func TestServedMarkdownLinkEvasions(t *testing.T) {
+	const from = "https://docs.example.com/v2/start.md"
+	for in, want := range map[string]string{
+		"[a](https://good.example@evil.example/x)":                  "[a](https://evil.example/x)",
+		"[a](https://docs.example.com/x?utm_source=llm&p=1)":        "[a](https://docs.example.com/x?p=1)",
+		"[a](/" + strings.Repeat("x", maxLinkLen) + ")":             "[a]()",
+		"<A HREF = 'JavaScript:x()'>a</A>":                          "<A HREF = ''>a</A>",
+		"<form action=javascript:x()>":                              "<form action=>",
+		"<javascript:alert(1)> <https://ok.example/a>":              "<> <https://ok.example/a>",
+		"[a](\n  javascript:alert(1))":                              "[a](\n  )",
+		"[a](&#106;avascript:alert(1)) [b](javascript&colon;x)":     "[a]() [b]()",
+		"> [r]:javascript:x()":                                      "> [r]:",
+		"- [r]: /guide":                                             "- [r]: https://docs.example.com/guide",
+		"[Note]: see below. [^1]: A footnote/aside.":                "[Note]: see below. [^1]: A footnote/aside.",
+		"``` a`b\n[a](javascript:x())\n":                            "``` a`b\n[a]()\n",
+		"```\n``` no\n[a](/kept)\n```\n[a](/b)\n":                   "```\n``` no\n[a](/kept)\n```\n[a](https://docs.example.com/b)\n",
+		"````\n```\n[a](/kept)\n````\n":                             "````\n```\n[a](/kept)\n````\n",
+		"1. Run\n\n    ```html\n    <a href=\"/about\">\n    ```\n": "1. Run\n\n    ```html\n    <a href=\"/about\">\n    ```\n",
+		"text\n\n    ```\n\n[a](javascript:x())\n":                  "text\n\n    ```\n\n[a]()\n",
+	} {
+		if got := string(ServedMarkdown([]byte(in), from)); got != want {
+			t.Errorf("%.70q\n got %.90q\nwant %.90q", in, got, want)
+		}
+	}
+	long := "https://docs.example.com/" + strings.Repeat("d", 400) + "/"
+	if got := ServedMarkdown([]byte(strings.Repeat("[](a)", 80_000)), long); len(got) > MaxBytes {
+		t.Errorf("400 KB of links grew to %d bytes", len(got))
+	}
+	tag := `<link rel="alternate" type="text/markdown" href="/` + strings.Repeat("a", maxLinkLen) + `.md">`
+	if got := MarkdownLink([]byte("<html><head>"+tag+"</head></html>"), "text/html", from); got != "" {
+		t.Errorf("an overlong address: %.60q", got)
+	}
+}
