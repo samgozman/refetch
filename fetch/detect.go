@@ -8,12 +8,13 @@ import (
 	"strings"
 )
 
-// challengeMarkers: Cloudflare, DataDome, PerimeterX, Imperva, Akamai, Reddit.
+// challengeMarkers: Cloudflare, DataDome, PerimeterX, Imperva, Akamai,
+// Reddit, and Anubis by its element ids, as sites reword and translate it.
 var challengeMarkers = []string{
 	"challenge-platform", "cf-browser-verification", "cf_chl_", "<title>just a moment...</title>",
 	"attention required! | cloudflare", "captcha-delivery.com", "px-captcha", "_incapsula_resource",
 	"/_sec/cp_challenge", "enable javascript and cookies to continue",
-	"prove your humanity",
+	"prove your humanity", `id="anubis_challenge"`, `id="anubis_version"`,
 }
 
 const maxChallengeText = 2000
@@ -64,16 +65,29 @@ var jsNotices = []string{
 	"javascript must be enabled", "turn on javascript",
 }
 
+// wallNotices are what a page tells a browser it will not run in. They are
+// looked for in the text it shows, as scripts carry them for other browsers.
+var wallNotices = []string{
+	"javascript is not available", "javascript is disabled in", "browser isn't compatible", "browser is not compatible",
+	"browser isn't supported", "browser is not supported", "unsupported browser",
+}
+
+// maxNoticeText is the longest page taken for such a notice and its links.
+const maxNoticeText = 1000
+
 // NeedsJS reports a JavaScript-only shell: under 200 characters of text
 // plus an empty mount point, an enable-JavaScript notice or over 100 KB of
-// markup, or under 100 characters plus a script (a proof-of-work page too).
+// markup, or under 100 characters plus a script (a proof-of-work page too);
+// or a short page that says the browser will not do (X, SoundCloud).
 func NeedsJS(body []byte, contentType string) bool {
 	if contentType != "" && !strings.Contains(contentType, "html") {
 		return false
 	}
-	text := len([]rune(Text(body, "text/html")))
+	shown := Text(body, "text/html")
+	text := len([]rune(shown))
 	if text >= 200 {
-		return false
+		shown = strings.ToLower(strings.ReplaceAll(shown, "’", "'"))
+		return text < maxNoticeText && slices.ContainsFunc(wallNotices, func(n string) bool { return strings.Contains(shown, n) })
 	}
 	if len(body) > shellBytes || mountPoint.Match(body) || (text < 100 && bytes.Contains(bytes.ToLower(body), []byte("<script"))) {
 		return true
