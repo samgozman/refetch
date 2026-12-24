@@ -156,7 +156,11 @@ show how often each path was taken. Step by step:
    browser look-alike from an address that sends them many requests, yet
    serve an honest client.
 4. For a challenge, a JavaScript-only page or an HTTP 429, it runs your
-   installed Chrome or Chromium headless, for 25 s at most. It reads the page
+   installed Chrome or Chromium headless, for 25 s at most. So it does for
+   an answer that is neither the page nor a plain no: a cookie check sent as
+   HTTP 203 (PubMed), a firewall's HTTP 405 (AWS WAF). A page of over 100 KB
+   that shows under 1,500 characters (a shop's search, a photo wall) is
+   read again with Chrome too, and the fuller of the two is kept. It reads the page
    once it has loaded and its text stops changing, or, for a page that never
    finishes loading, whatever it shows after 12 s. A challenge gets 18 s to
    clear itself (Cloudflare's often takes 12 to 17 s; Anubis's proof of work
@@ -223,6 +227,13 @@ Some sites serve the same public content better through their own API, and
   date, where the page shows a browser only the first posts.
 - GitHub issues and pull requests whose page hides comments behind "Load
   more" come from the REST API (60 anonymous requests an hour).
+- GitHub files (`/blob/` pages) come from their raw address, as the page
+  keeps the file's text where page text leaves it out. Markdown files come
+  as they are, others in a code block.
+- Hacker News stories and comments come from the search API Hacker News
+  points to (hn.algolia.com), with the whole thread, replies set in under
+  what they answer. The site itself turns automated readers away after a
+  few pages.
 - Bluesky profiles and posts come from Bluesky's public API, as the page is
   an empty JavaScript app for signed-out readers. A profile comes with its
   bio, counts and about 30 recent posts; a post with the posts it replies
@@ -239,9 +250,12 @@ Some sites serve the same public content better through their own API, and
   anonymous API access gets its page read as before.
 - YouTube videos are read from the player data the watch page carries:
   title, channel, date, duration, views, category, keywords and the full
-  description with its timestamps. No extra request is made. Transcripts
-  are not included, as YouTube serves captions only with a token refetch
-  does not have.
+  description with its timestamps. The transcript follows, with a time
+  every half minute: written English captions if the video has them, else
+  generated ones. For it refetch asks YouTube's app API the way the Android
+  app does, then reads the captions that answer names: two more requests,
+  one of them a POST, the only one refetch sends. A video without captions,
+  or an answer refetch cannot use, leaves the rest as it is.
 - Medium posts come from the author's or publication's RSS feed, as Medium's
   pages challenge automated readers. The feed holds the full text of only
   the newest posts, about ten; for an older or member-only post, or a
@@ -367,7 +381,7 @@ These limits are always on, whatever the settings:
   `render_timeout` and can make requests to public hosts, as in any browser.
 - No cookies are kept between calls: each render uses a throwaway Chrome
   profile.
-- Pages are capped at 2 MB, and PDF and office files at 32 MB.
+- Pages are capped at 5 MB, and PDF and office files at 32 MB.
 - Only failed reads go to archive.org: when refetch cannot read a page (in
   `fetch_page`, or in the hook with `mode = "inline"`), it sends that URL to
   archive.org to look for an archived copy, unless `archive = "off"`. It never

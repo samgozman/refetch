@@ -31,9 +31,10 @@ fetcher and the stats report. The repo root is also the Claude Code plugin.
   the public-only dialer, the DevTools protocol over `--remote-debugging-pipe`
   under `render_timeout`
 - `site/`: a site's own public API in place of its page: Stack Exchange
-  questions, Discourse topics (`/raw`), long GitHub issues, X, Bluesky and
-  Mastodon posts, YouTube video data, Medium posts from RSS feeds,
-  Bloomberg story data
+  questions, Discourse topics (`/raw`), long GitHub issues, GitHub files,
+  Hacker News threads, X, Bluesky and Mastodon posts, YouTube video data
+  and transcripts (the one POST, `Route.Post`), Medium posts from RSS
+  feeds, Bloomberg story data
 - `cmd/refetch/served.go`: the link-preview step after a block
   (`link_preview` setting, `fetch.Preview`) and the Markdown version a page
   links to (`fetch.MarkdownLink`)

@@ -13,8 +13,8 @@ import (
 )
 
 // maxMessage caps one DevTools message; the DOM snapshot, the largest, is
-// cut in the page to fetch.MaxBytes characters, at most 4 bytes each.
-const maxMessage = 12 << 20
+// cut in the page to fetch.MaxBytes characters, at most 6 bytes each.
+const maxMessage = 30 << 20
 
 // cdp speaks the DevTools protocol over the pipe --remote-debugging-pipe
 // opens: JSON messages, each ended by a NUL byte. It opens no port, so no
