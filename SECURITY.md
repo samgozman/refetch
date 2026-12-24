@@ -40,7 +40,8 @@ injection can choose it. These guarantees are security boundaries:
   marker lines with a random nonce, so a page cannot fake where it ends, in
   Markdown code blocks included. Links in the page keep their target only for
   http, https and mailto; `javascript:` and `data:` links are shown as their
-  text. A failure reason read from another
+  text. A site's own Markdown version of a page gets the same treatment, but
+  is otherwise passed on as the site wrote it. A failure reason read from another
   tool's result reaches Claude as a fixed category (an HTTP status, a
   timeout), and other error text as one short line.
 - **Local data stays local.** `events.db` (mode 0600) stores URLs without

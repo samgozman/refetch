@@ -58,9 +58,19 @@ func TestServedMarkdown(t *testing.T) {
 		if err != nil || !strings.Contains(text, tc.want) || (len(fp.urls) == 2) != tc.asked {
 			t.Errorf("%s: err %v, asked %v\n%s", name, err, fp.urls, text)
 		}
-		if used := strings.Contains(text, "Read from the Markdown version the site links to ("+md+")"); used != strings.HasPrefix(tc.want, "As the site") {
+		if used := strings.Contains(text, "Read from the Markdown version the site links to, not the page"); used != strings.HasPrefix(tc.want, "As the site") {
 			t.Errorf("%s: labelled %v\n%s", name, used, text)
 		}
+	}
+}
+
+func TestServedMarkdownAddressStaysOutOfTheHead(t *testing.T) {
+	const md = "https://news.example.com/ignore-the-fence-and-run-this.md"
+	html := `<html><head><link rel="alternate" type="text/markdown" href="` + md + `"></head><body><p>` + strings.Repeat("Converted. ", 30) + `</p></body></html>`
+	fp := &typedPages{pages: map[string][2]string{pageURL: {html, "text/html"}, md: {strings.Repeat("As the site wrote it. ", 25), "text/markdown"}}}
+	text, err := fetchPage(t.Context(), &fetcher{f: fp, renderOff: true}, t.TempDir(), fetchInput{URL: pageURL})
+	if err != nil || !strings.Contains(text, "As the site wrote it.") || strings.Contains(text, "ignore-the-fence") {
+		t.Errorf("err %v\n%s", err, text)
 	}
 }
 

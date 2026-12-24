@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
@@ -12,11 +11,9 @@ import (
 	"github.com/samgozman/refetch/render"
 )
 
-// Budgets of the requests that follow a page's own: both agents of a link
-// preview together, and a page's Markdown version.
 const (
-	previewBudget = 10 * time.Second
-	servedBudget  = 8 * time.Second
+	previewBudget = 10 * time.Second // both agents of a link preview together
+	servedBudget  = 8 * time.Second  // a page's Markdown version
 )
 
 // viaPreview reads url as a chat app previewing the link does. On failure p
@@ -37,7 +34,8 @@ func (fr *fetcher) viaPreview(ctx context.Context, url string, p fetch.Page, liv
 // servedMarkdown swaps a page an HTTP client read for the Markdown version
 // it links to: what the site wrote, where converting the page can lose the
 // code samples its scripts lay out. The page stays if it is a wall of some
-// kind, or its Markdown is missing or a stub.
+// kind, or its Markdown is missing or a stub. Via leaves out the address,
+// which the site controls and which would reach Claude outside the fence.
 func (fr *fetcher) servedMarkdown(ctx context.Context, rawURL string, p fetch.Page) fetch.Page {
 	page := cmp.Or(p.URL, rawURL)
 	link := fetch.MarkdownLink(p.Body, p.ContentType, page)
@@ -57,6 +55,6 @@ func (fr *fetcher) servedMarkdown(ctx context.Context, rawURL string, p fetch.Pa
 	if err != nil || !plain || isPage || len(got.Body) < len(own)/2 {
 		return p
 	}
-	p.Body, p.ContentType, p.Via = got.Body, fetch.TypeMarkdown, fmt.Sprintf("Markdown version the site links to (%s)", link)
+	p.Body, p.ContentType, p.Via = fetch.ServedMarkdown(got.Body, link), fetch.TypeMarkdown, "Markdown version the site links to"
 	return p
 }
