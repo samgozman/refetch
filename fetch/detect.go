@@ -14,14 +14,16 @@ var challengeMarkers = []string{
 	"attention required! | cloudflare", "captcha-delivery.com", "px-captcha", "_incapsula_resource",
 	"/_sec/cp_challenge", "enable javascript and cookies to continue",
 	"prove your humanity", `id="anubis_challenge"`, `id="anubis_version"`,
+	"/_fs-ch-", "checking your browser before accessing", // Fastly's challenge; a redirect check (ClinicalTrials.gov)
 }
+
+// turnstile is Cloudflare's widget, a challenge by itself on a page with no login form.
+const turnstile = "challenges.cloudflare.com/turnstile"
 
 const maxChallengeText = 2000
 
-// Challenge reports a bot challenge in place of the page: HTTP 503, HTTP 202
-// (AWS WAF, with an empty body and a challenge script), or a page with little text carrying a challenge
-// marker: bot managers inject their scripts into real pages too (The
-// Atlantic's articles load /cdn-cgi/challenge-platform/scripts/).
+// Challenge reports a bot challenge in place of the page: HTTP 503, HTTP 202 (AWS WAF), or a page with
+// little text carrying a challenge marker, as bot managers inject their scripts into real pages too.
 func Challenge(status int, body []byte) bool {
 	if status == http.StatusServiceUnavailable || status == http.StatusAccepted {
 		return true
@@ -30,7 +32,8 @@ func Challenge(status int, body []byte) bool {
 		return false
 	}
 	lower := strings.ToLower(string(body))
-	if !slices.ContainsFunc(challengeMarkers, func(m string) bool { return strings.Contains(lower, m) }) {
+	widget := strings.Contains(lower, turnstile) && !strings.Contains(lower, `type="password"`)
+	if !widget && !slices.ContainsFunc(challengeMarkers, func(m string) bool { return strings.Contains(lower, m) }) {
 		return false
 	}
 	return len([]rune(Text(body, "text/html"))) < maxChallengeText
@@ -42,8 +45,7 @@ var blockMarkers = []string{
 	"the requested url was rejected. please consult with your administrator",
 }
 
-// BlockPage reports a firewall's refusal page, which neither headless
-// Chrome nor waiting gets past (Akamai's names a reference number).
+// BlockPage reports a firewall's refusal page, which neither headless Chrome nor waiting gets past.
 func BlockPage(body []byte) bool {
 	if len(body) > 256<<10 {
 		return false
@@ -69,6 +71,9 @@ var wallNotices = []string{
 	"browser isn't supported", "browser is not supported", "unsupported browser",
 }
 
+// noScriptRedirect is where Google sends a reader without scripts, whatever the notice's language.
+const noScriptRedirect = "/httpservice/retry/enablejs"
+
 const maxNoticeText = 1000 // the longest page taken for such a notice and its links
 
 // NeedsJS reports a JavaScript-only shell: under 200 characters of text plus an empty mount point, an
@@ -82,7 +87,11 @@ func NeedsJS(body []byte, contentType string) bool {
 	text := len([]rune(shown))
 	if text >= 200 {
 		shown = strings.ToLower(strings.ReplaceAll(shown, "’", "'"))
-		return text < maxNoticeText && slices.ContainsFunc(wallNotices, func(n string) bool { return strings.Contains(shown, n) })
+		return text < maxNoticeText && (bytes.Contains(body, []byte(noScriptRedirect)) ||
+			slices.ContainsFunc(wallNotices, func(n string) bool { return strings.Contains(shown, n) }))
+	}
+	if bytes.Contains(body, []byte(noScriptRedirect)) {
+		return true
 	}
 	if len(body) > shellBytes || mountPoint.Match(body) || (text < 100 && bytes.Contains(bytes.ToLower(body), []byte("<script"))) {
 		return true
@@ -96,10 +105,18 @@ func NeedsJS(body []byte, contentType string) bool {
 	return false
 }
 
-const shellBytes = 100 << 10
+const (
+	shellBytes = 100 << 10
+	thinText   = 1500
+)
 
-// EmptyRendered reports a headless Chrome DOM with under 20 characters of
-// text, or under 200 in over 100 KB of markup; scripts and mount points stay.
+// Thin reports an HTML page of over 100 KB that shows under thinText characters: an app a browser
+// may fill in (Dec 2026: Target's search showed 326, Flickr's Explore 273, Airbnb's 1,246).
+func Thin(body []byte, contentType string) bool {
+	return len(body) > shellBytes && isHTML(body, contentType) && len([]rune(Text(body, "text/html"))) < thinText
+}
+
+// EmptyRendered reports a headless Chrome DOM with under 20 characters of text, or under 200 in over 100 KB.
 func EmptyRendered(dom []byte) bool {
 	text := len([]rune(strings.TrimSpace(Text(dom, "text/html"))))
 	return text < 20 || (text < minTrimmed && len(dom) > shellBytes)

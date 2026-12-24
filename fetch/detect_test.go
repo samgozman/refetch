@@ -88,6 +88,53 @@ func TestNeedsJSNotices(t *testing.T) {
 	}
 }
 
+func TestChallengeVendors(t *testing.T) {
+	words := strings.Repeat("Sign in to post a review of this paper. ", 4)
+	for name, tc := range map[string]struct {
+		page string
+		want bool
+	}{
+		"Fastly":                    {`<title>Client Challenge</title><script src="/_fs-ch-1T1wmsGa/script.js"></script><p>A required part of this site couldn’t load.</p>`, true},
+		"Turnstile":                 {`<title>Verifying your browser</title><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script><p>Complete the check below.</p>`, true},
+		"Turnstile on a login form": {`<script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script><form><input type="password"></form><p>` + words + `</p>`, false},
+		"redirect check":            {`<title>Checking your browser - reCAPTCHA</title><p>Checking your browser before accessing example.gov ...</p>`, true},
+	} {
+		if got := Challenge(200, []byte("<html>"+tc.page+"</html>")); got != tc.want {
+			t.Errorf("%s: Challenge = %v", name, got)
+		}
+	}
+}
+
+func TestNeedsJSSearchPage(t *testing.T) {
+	// Google answers a client without scripts with a notice in the reader's language.
+	page := `<html><body><noscript><meta content="0;url=/httpservice/retry/enablejs?sei=x" http-equiv="refresh"></noscript><p>` +
+		strings.Repeat("თუ წვდომა გიჭირთ, გთხოვთ დააწკაპუნეთ აქ. ", 6) + `</p></body></html>`
+	short := `<html><body><noscript><meta content="0;url=/httpservice/retry/enablejs?sei=x" http-equiv="refresh"></noscript>` +
+		`<p>If you're having trouble accessing Google Search, please click here, or send feedback, and we will look into it.</p></body></html>`
+	if !NeedsJS([]byte(page), "text/html") || !NeedsJS([]byte(short), "text/html") {
+		t.Error("a search page that redirects readers without scripts needs them")
+	}
+}
+
+func TestThin(t *testing.T) {
+	markup := strings.Repeat(`<div class="grid__cell" data-a="1"><span></span></div>`, 2500)
+	for name, tc := range map[string]struct {
+		body string
+		want bool
+	}{
+		"an app's page":  {"<html><body><h1>keyboard</h1><p>skip to main content</p>" + markup + "</body></html>", true},
+		"a short page":   {"<html><body><h1>About</h1><p>We sell keyboards.</p></body></html>", false},
+		"a long article": {"<html><body><p>" + strings.Repeat("The valley holds forty kinds of songbird. ", 60) + "</p>" + markup + "</body></html>", false},
+	} {
+		if got := Thin([]byte(tc.body), "text/html"); got != tc.want {
+			t.Errorf("%s: Thin = %v", name, got)
+		}
+	}
+	if Thin([]byte(strings.Repeat("a,b,c\n", 40000)), "text/csv") {
+		t.Error("a data file is not a thin page")
+	}
+}
+
 func TestBlockPage(t *testing.T) {
 	for name, want := range map[string]bool{
 		"cloudflare-block.html": true, "imperva-block.html": true, "f5-rejected.html": true,

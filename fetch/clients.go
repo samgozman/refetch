@@ -1,6 +1,7 @@
 package fetch
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -124,7 +125,45 @@ func chromeGet(ctx context.Context, rawURL string, timeout time.Duration, files 
 	defer func() { _ = resp.Body.Close() }()
 	ct := resp.Header.Get("Content-Type")
 	body, err := readBody(resp.Body, ct, files)
-	return reply{resp.StatusCode, body, ct, resp.Header.Get("Cf-Mitigated"), resp.Request.URL.String()}, err
+	return reply{resp.StatusCode, body, ct, mitigation(resp.Header.Get("Cf-Mitigated"), resp.Header.Get("X-Amzn-Waf-Action")), resp.Request.URL.String()}, err
+}
+
+// mitigation is "challenge" when Cloudflare or AWS WAF says its answer is
+// one (AWS WAF: "challenge" or "captcha"), in place of the page.
+func mitigation(cloudflare, awsWAF string) string {
+	if awsWAF == "challenge" || awsWAF == "captcha" {
+		return "challenge"
+	}
+	return cloudflare
+}
+
+// PostJSON posts a JSON body to a public API under userAgent, with the plain
+// client, and returns the answer's body, cut at MaxBytes.
+func (f *Fetcher) PostJSON(ctx context.Context, rawURL, userAgent string, body []byte) ([]byte, error) {
+	if f.post != nil {
+		return f.post(ctx, rawURL, userAgent, body)
+	}
+	if _, err := parseURL(rawURL); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, f.timeout())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := plainClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	got, err := io.ReadAll(io.LimitReader(resp.Body, MaxBytes))
+	if err == nil && resp.StatusCode != http.StatusOK {
+		err = fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return got, err
 }
 
 // readBody reads a response body: a page up to MaxBytes, cut there; a
@@ -168,7 +207,7 @@ func plainGet(ctx context.Context, rawURL, userAgent string, timeout time.Durati
 	defer func() { _ = resp.Body.Close() }()
 	ct := resp.Header.Get("Content-Type")
 	body, err := readBody(resp.Body, ct, files)
-	return reply{resp.StatusCode, body, ct, resp.Header.Get("Cf-Mitigated"), resp.Request.URL.String()}, err
+	return reply{resp.StatusCode, body, ct, mitigation(resp.Header.Get("Cf-Mitigated"), resp.Header.Get("X-Amzn-Waf-Action")), resp.Request.URL.String()}, err
 }
 
 func checkRedirect(u *url.URL, hops int) error {
