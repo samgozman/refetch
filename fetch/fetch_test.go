@@ -54,6 +54,13 @@ func TestModes(t *testing.T) {
 	pdf := map[string]page{u: {status: 200, body: "%PDF-1.7\n\x00\x01binary", ct: "application/pdf"}}
 	png := map[string]page{u: {status: 200, body: "\x89PNG\r\n\x1a\n\x00", ct: "image/png"}}
 	good := map[string]page{u: {status: 200, body: "<p>release notes</p>"}}
+	notes := "<p>" + strings.Repeat("All of the release notes. ", 12) + "</p>"
+	cookieWall := map[string]page{u: {status: 203, body: "<p>Cookies must be enabled. Enable cookies and reload this page.</p>"}}
+	proxied := map[string]page{u: {status: 203, body: notes}}
+	waf := map[string]page{u: {status: 405, body: "<title>Human Verification</title>"}}
+	wafHeader := map[string]page{u: {status: 200, body: notes, mitigated: "challenge"}}
+	sorry := map[string]page{u: {status: 419, body: "Sorry", ct: "text/plain"}}
+	down := map[string]page{u: {status: 502, body: "<h1>502 Server Error</h1>"}}
 	tlsErr := map[string]page{u: {err: errors.New("tls: handshake failure")}}
 	timeout := map[string]page{u: {err: context.DeadlineExceeded}}
 	dnsErr := map[string]page{u: {err: errors.New("dial tcp: lookup news.example.com: no such host")}}
@@ -76,6 +83,12 @@ func TestModes(t *testing.T) {
 		"always, TLS error to backup":  {"", good, tlsErr, "", []string{ClientChromeLike, ClientPlainBackup}, []string{OutcomeError, OutcomeOK}},
 		"always, no backup on timeout": {"", good, timeout, "deadline", []string{ClientChromeLike}, []string{OutcomeTimeout}},
 		"always, no backup on DNS":     {"", good, dnsErr, "no such host", []string{ClientChromeLike}, []string{OutcomeError}},
+		"always, 203 cookie wall":      {"", good, cookieWall, "needs JavaScript", []string{ClientChromeLike}, []string{OutcomeNeedsJS}},
+		"always, 203 with the page":    {"", nil, proxied, "", []string{ClientChromeLike}, []string{OutcomeOK}},
+		"always, 405 from a firewall":  {"", good, waf, "may get past (HTTP 405", []string{ClientChromeLike}, []string{OutcomeChallenge}},
+		"always, firewall header":      {"", good, wafHeader, "challenge page", []string{ClientChromeLike}, []string{OutcomeChallenge}},
+		"always, 419 in plain text":    {"", good, sorry, "HTTP 419", []string{ClientChromeLike}, []string{OutcomeError}},
+		"always, 502":                  {"", good, down, "HTTP 502", []string{ClientChromeLike}, []string{OutcomeError}},
 		"always, 404":                  {"", good, map[string]page{}, "HTTP 404", []string{ClientChromeLike}, []string{OutcomeError}},
 		"fallback rescues":             {ImpersonateFallback, refused, good, "", []string{ClientPlain, ClientChromeLike}, []string{OutcomeRefused, OutcomeOK}},
 		"fallback on challenge":        {ImpersonateFallback, challenge, good, "", []string{ClientPlain, ClientChromeLike}, []string{OutcomeChallenge, OutcomeOK}},

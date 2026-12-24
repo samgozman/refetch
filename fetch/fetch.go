@@ -90,6 +90,7 @@ type Fetcher struct {
 
 	plain, chrome getter // tests replace the getters
 	preview       func(ctx context.Context, url, userAgent string) (reply, error)
+	post          func(ctx context.Context, url, userAgent string, body []byte) ([]byte, error)
 	mu            sync.Mutex
 	robots        map[string]robotsEntry
 }
@@ -159,7 +160,7 @@ func (f *Fetcher) tryWith(ctx context.Context, p *Page, client string, get gette
 	start := time.Now()
 	r, err := get(ctx, rawURL)
 	status, body, ct := r.status, r.body, r.contentType
-	raw := false
+	raw, unsure := false, unsureStatus(status, body, ct)
 	a := Attempt{URL: rawURL, Client: client, Status: status, Bytes: len(body), Duration: time.Since(start), Outcome: OutcomeOK}
 	switch {
 	case err != nil:
@@ -178,7 +179,10 @@ func (f *Fetcher) tryWith(ctx context.Context, p *Page, client string, get gette
 	case status == http.StatusForbidden || status == http.StatusTooManyRequests:
 		a.Outcome = OutcomeRefused
 		err = blockedError(fmt.Sprintf("refused (HTTP %d, %s client)", status, client))
-	case status != http.StatusOK:
+	case status >= http.StatusBadRequest && unsure:
+		a.Outcome = OutcomeChallenge
+		err = blockedError(fmt.Sprintf("an answer a browser may get past (HTTP %d, %s client)", status, client))
+	case status != http.StatusOK && !unsure:
 		a.Outcome = OutcomeError
 		err = fmt.Errorf("HTTP %d (%s client)", status, client)
 	case NotText(ct, body) != "":
@@ -199,7 +203,7 @@ func (f *Fetcher) tryWith(ctx context.Context, p *Page, client string, get gette
 	case client == ClientPreview && len([]rune(Text(body, ct))) < minTrimmed:
 		a.Outcome = OutcomeRefused
 		err = blockedError(fmt.Sprintf("the link preview is only a title (HTTP %d)", status))
-	case NeedsJS(body, ct):
+	case NeedsJS(body, ct), unsure && len([]rune(Text(body, ct))) < minTrimmed:
 		a.Outcome = OutcomeNeedsJS
 		err = fmt.Errorf("page needs JavaScript to show its content (HTTP %d, %s client)", status, client)
 	}
@@ -207,21 +211,39 @@ func (f *Fetcher) tryWith(ctx context.Context, p *Page, client string, get gette
 		a.Err = err.Error()
 	}
 	f.record(p, &a)
+	p.keep(r.url, body, ct, raw, err)
+	return err
+}
+
+// keep stores what the last attempt read: the page, or what a failure left.
+func (p *Page) keep(address string, body []byte, ct string, raw bool, err error) {
 	p.ErrorBody = nil
 	switch {
 	case err == nil && raw:
-		p.Body, p.ContentType, p.URL = body, ct, r.url
+		p.Body, p.ContentType, p.URL = body, ct, address
 	case err == nil:
 		p.Body, p.ContentType = toUTF8(body, ct)
-		p.URL = r.url
-	case status >= http.StatusBadRequest:
+		p.URL = address
+	case p.Last.Status >= http.StatusBadRequest:
 		p.ErrorBody = body
 	}
-	if a.Outcome == OutcomeNeedsJS {
+	if p.Last.Outcome == OutcomeNeedsJS {
 		p.Shell, _ = toUTF8(body, ct)
-		p.URL = r.url
+		p.URL = address
 	}
-	return err
+}
+
+// unsureStatus reports an HTML answer whose status is neither the page nor
+// a plain no: a 2xx other than 200 (PubMed's cookie check is a 203) or an
+// unusual 4xx (AWS WAF's captcha is a 405). A browser often gets the page.
+func unsureStatus(status int, body []byte, contentType string) bool {
+	switch status {
+	case http.StatusOK, http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusGone,
+		http.StatusTooManyRequests, http.StatusUnavailableForLegalReasons:
+		return false
+	}
+	return status > http.StatusOK && status < http.StatusInternalServerError && (status < 300 || status >= http.StatusBadRequest) &&
+		strings.Contains(contentType, "html") && len(body) > 0
 }
 
 func (f *Fetcher) getter(client string) getter {
