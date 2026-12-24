@@ -13,8 +13,8 @@ const targetChars = `((?:[^\s()<>"']|\([^\s()]*\))+)`
 // attributes, reference definitions (their target needs a URL's
 // punctuation, as "[Note]: see below" is text) and autolinks.
 var (
-	mdInline   = regexp.MustCompile(`(?i)(\]\(\s*<?|(?:href|src|action)\s*=\s*["']?)` + targetChars)
-	mdRef      = regexp.MustCompile(`(?m)(^[ \t>*+\-]*\[[^\]^\n][^\]\n]*\]:\s*<?)([^\s<>]*[/:.#][^\s<>]*)`)
+	mdInline   = regexp.MustCompile(`(?i)(\]\(\s*<?|(?:href|src|action)\s*=\s*["']?\s*)` + targetChars)
+	mdRef      = regexp.MustCompile(`(?m)(^[ \t>*+\-]*(?:\d{1,9}[.)][ \t]+)?\[[^\]^\n][^\]\n]*\]:\s*<?)([^\s<>]*[/:.#][^\s<>]*)`)
 	mdAutolink = regexp.MustCompile(`(<)([A-Za-z][A-Za-z0-9+.\-]{1,31}:[^\s<>]*)`)
 	mdFence    = regexp.MustCompile("^([ \t]*)(`{3,}|~{3,})([^\n]*)")
 )
