@@ -47,6 +47,31 @@ func TestMarkdownDropsFurniture(t *testing.T) {
 	}
 }
 
+func TestMarkdownKeepsAsidesThatAreContent(t *testing.T) {
+	body := strings.Repeat("Updates a file that was already uploaded. ", 8)
+	prose := "Deleting a namespace also deletes every key in it, and there is no way to restore one afterwards."
+	page := `<body><main><h1>fileUpdate</h1><p>` + body + `</p>
+		<aside class="_PageSectionColumn"><h2>Examples</h2><pre><code>mutation { fileUpdate }</code></pre></aside>
+		<aside class="starlight-aside" aria-label="Caution"><p>Irreversible.</p></aside>
+		<aside class="admonition tip"><p>Batch them.</p></aside>
+		<aside><p>` + prose + `</p></aside>
+		<aside><h2>Related</h2><ul><li><a href="/a">Creating files in the admin and through the API</a></li>
+			<li><a href="/b">Deleting files that no product uses any more</a></li></ul></aside>
+		<aside><p>Get the weekly letter with everything new in the developer platform and its docs.</p><form><input name="email"></form></aside>
+		</main><aside><pre>npm install sidebar</pre></aside></body>`
+	md := Markdown([]byte(page), "text/html", nil)
+	for _, kept := range []string{"## Examples", "mutation { fileUpdate }", "Irreversible.", "Batch them.", prose} {
+		if !strings.Contains(md, kept) {
+			t.Errorf("dropped %q:\n%s", kept, md)
+		}
+	}
+	for _, gone := range []string{"Related", "Creating files", "weekly letter", "npm install sidebar"} {
+		if strings.Contains(md, gone) {
+			t.Errorf("kept %q:\n%s", gone, md)
+		}
+	}
+}
+
 func TestMarkdownKeepsFurnitureThatHoldsTheContent(t *testing.T) {
 	body := strings.Repeat("Release notes for the spring update, with every change listed. ", 4)
 	page := `<body><div class="sidebar"><h2>Menu</h2></div><div class="header"><h1>Spring update</h1><p>` + body + `</p></div></body>`
