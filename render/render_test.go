@@ -1,6 +1,7 @@
 package render
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -36,6 +37,21 @@ func site(t *testing.T) *httptest.Server {
 			_, _ = w.Write([]byte(`<html><head><title>Just a moment...</title></head><body>
 				<script>document.cookie="cleared=1; path=/"; setTimeout(function(){location.reload()}, 200)</script>
 				</body></html>`))
+		case "/slow-challenge", "/blank-challenge": // clears after a load wait's length, then its page arrives in two parts
+			if _, err := r.Cookie("slow"); err != nil {
+				if r.URL.Path == "/slow-challenge" {
+					_, _ = w.Write([]byte(`<html><head><title>Just a moment...</title></head><body><p>Checking your browser.</p>`))
+				}
+				_, _ = w.Write([]byte(`<script>setTimeout(function(){document.cookie="slow=1; path=/"; location.reload()}, ` + cmp.Or(r.URL.Query().Get("ms"), "4000") + `)</script></body></html>`))
+				return
+			}
+			_, _ = w.Write([]byte(`<html><body><h1>Orchard notes</h1><p>Only the top of the page, long enough to be read as one.</p>` + strings.Repeat(" ", 4096)))
+			_ = http.NewResponseController(w).Flush()
+			time.Sleep(2 * time.Second)
+			_, _ = w.Write([]byte(`<p>Secret word: sorb.</p></body></html>`))
+		case "/forbidden": // a frame's answer is not the page's
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`<html><body><h1>Error 54113</h1><p>Varnish cache server.</p><iframe src="/js"></iframe></body></html>`))
 		case "/stuck": // a challenge that never clears
 			_, _ = w.Write([]byte(`<html><head><title>Just a moment...</title></head><body><p>Checking your browser.</p></body></html>`))
 		case "/blocked":
@@ -124,6 +140,7 @@ func loopbackDial(ctx context.Context, network, address string) (net.Conn, error
 var outside atomic.Int32
 
 func TestRenderJavaScriptAndChallenge(t *testing.T) {
+	t.Parallel()
 	chrome := chromeOrSkip(t)
 	srv := site(t)
 	r := &Renderer{Chrome: chrome, Timeout: 15 * time.Second, dial: loopbackDial}
@@ -137,10 +154,11 @@ func TestRenderJavaScriptAndChallenge(t *testing.T) {
 }
 
 func TestRenderGivesUpOnStuckChallenges(t *testing.T) {
+	t.Parallel()
 	chrome := chromeOrSkip(t)
 	srv := site(t)
-	r := &Renderer{Chrome: chrome, Timeout: 30 * time.Second, dial: loopbackDial}
-	for path, limit := range map[string]time.Duration{"/stuck": challengeWait + 8*time.Second, "/blocked": 8 * time.Second} {
+	r := &Renderer{Chrome: chrome, Timeout: 30 * time.Second, dial: loopbackDial, challengeWait: 3 * time.Second}
+	for path, limit := range map[string]time.Duration{"/stuck": 11 * time.Second, "/blocked": 8 * time.Second} {
 		start := time.Now()
 		p, err := r.Render(t.Context(), srv.URL+path)
 		if took := time.Since(start); err != nil || took > limit || len(p.DOM) == 0 {
@@ -149,7 +167,37 @@ func TestRenderGivesUpOnStuckChallenges(t *testing.T) {
 	}
 }
 
+func TestRenderWaitsOutASlowChallenge(t *testing.T) {
+	t.Parallel()
+	chrome := chromeOrSkip(t)
+	srv := site(t)
+	r := &Renderer{Chrome: chrome, Timeout: 20 * time.Second, dial: loopbackDial, loadWait: 2 * time.Second}
+	for _, path := range []string{"/slow-challenge", "/blank-challenge?ms=1500"} {
+		p, err := r.Render(t.Context(), srv.URL+path)
+		if err != nil || !strings.Contains(string(p.DOM), "Secret word: sorb") || p.Status != http.StatusOK {
+			t.Errorf("%s: err %v, status %d, dom %.300q", path, err, p.Status, p.DOM)
+		}
+	}
+	// Cloudflare's cleared 12 to 17 s in (Dec 2026).
+	if defaultChallengeWait < 17*time.Second || DefaultTimeout < defaultChallengeWait+snapshotReserve+2*time.Second {
+		t.Errorf("challenge wait %s in a %s timeout", defaultChallengeWait, DefaultTimeout)
+	}
+}
+
+func TestRenderReportsTheStatus(t *testing.T) {
+	t.Parallel()
+	chrome := chromeOrSkip(t)
+	srv := site(t)
+	r := &Renderer{Chrome: chrome, Timeout: 10 * time.Second, dial: loopbackDial}
+	for path, want := range map[string]int{"/forbidden": http.StatusForbidden, "/js": http.StatusOK} {
+		if p, err := r.Render(t.Context(), srv.URL+path); err != nil || p.Status != want {
+			t.Errorf("%s: status %d, want %d (err %v)", path, p.Status, want, err)
+		}
+	}
+}
+
 func TestRenderGoesThroughThePublicOnlyDialer(t *testing.T) {
+	t.Parallel()
 	chrome := chromeOrSkip(t)
 	srv := site(t)
 	var dials atomic.Int32
@@ -168,6 +216,7 @@ func TestRenderGoesThroughThePublicOnlyDialer(t *testing.T) {
 }
 
 func TestRenderTimeout(t *testing.T) {
+	t.Parallel()
 	chrome := chromeOrSkip(t)
 	srv := site(t)
 	r := &Renderer{Chrome: chrome, Timeout: 3 * time.Second, dial: loopbackDial}
@@ -179,16 +228,17 @@ func TestRenderTimeout(t *testing.T) {
 }
 
 func TestRenderReadsAPageStillLoading(t *testing.T) {
+	t.Parallel()
 	chrome := chromeOrSkip(t)
 	srv := site(t)
-	r := &Renderer{Chrome: chrome, Timeout: 5 * time.Second, dial: loopbackDial}
+	r := &Renderer{Chrome: chrome, Timeout: 20 * time.Second, dial: loopbackDial, loadWait: 2 * time.Second}
 	start := time.Now()
 	p, err := r.Render(t.Context(), srv.URL+"/loading")
 	if err != nil || !strings.Contains(string(p.DOM), "Secret word: fig") {
 		t.Errorf("err %v, dom %.300q", err, p.DOM)
 	}
-	if took := time.Since(start); took > 5*time.Second {
-		t.Errorf("render took %s with a 5s timeout", took)
+	if took := time.Since(start); took > 9*time.Second {
+		t.Errorf("render took %s with a 2s load wait", took)
 	}
 }
 
@@ -233,6 +283,7 @@ func TestRenderRefusesLocalURLs(t *testing.T) {
 }
 
 func TestRenderFingerprint(t *testing.T) {
+	t.Parallel()
 	chrome := chromeOrSkip(t)
 	srv := site(t)
 	r := &Renderer{Chrome: chrome, Timeout: 10 * time.Second, dial: loopbackDial}
@@ -303,6 +354,7 @@ func TestNoUsableSandbox(t *testing.T) {
 }
 
 func TestRenderReadsShadowRoots(t *testing.T) {
+	t.Parallel()
 	chrome := chromeOrSkip(t)
 	srv := site(t)
 	r := &Renderer{Chrome: chrome, Timeout: 10 * time.Second, dial: loopbackDial}
@@ -313,6 +365,7 @@ func TestRenderReadsShadowRoots(t *testing.T) {
 }
 
 func TestRenderRetriesACaptchaWall(t *testing.T) {
+	t.Parallel()
 	chrome := chromeOrSkip(t)
 	srv := site(t)
 	r := &Renderer{Chrome: chrome, Timeout: 15 * time.Second, dial: loopbackDial}
