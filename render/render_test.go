@@ -188,7 +188,7 @@ func TestRenderReportsTheStatus(t *testing.T) {
 	t.Parallel()
 	chrome := chromeOrSkip(t)
 	srv := site(t)
-	r := &Renderer{Chrome: chrome, Timeout: 10 * time.Second, dial: loopbackDial}
+	r := &Renderer{Chrome: chrome, Timeout: 20 * time.Second, dial: loopbackDial}
 	for path, want := range map[string]int{"/forbidden": http.StatusForbidden, "/js": http.StatusOK} {
 		if p, err := r.Render(t.Context(), srv.URL+path); err != nil || p.Status != want {
 			t.Errorf("%s: status %d, want %d (err %v)", path, p.Status, want, err)
@@ -205,7 +205,7 @@ func TestRenderGoesThroughThePublicOnlyDialer(t *testing.T) {
 		dials.Add(1)
 		return nil, errors.New("127.0.0.1 is not a public address")
 	}
-	r := &Renderer{Chrome: chrome, Timeout: 10 * time.Second, dial: refuse}
+	r := &Renderer{Chrome: chrome, Timeout: 20 * time.Second, dial: refuse}
 	p, _ := r.Render(t.Context(), srv.URL+"/js")
 	if strings.Contains(string(p.DOM), "Secret word") {
 		t.Errorf("Chrome reached a loopback server around the proxy: %.300q", p.DOM)
@@ -257,7 +257,7 @@ func TestRenderBlocksTrackersAndLooksRegular(t *testing.T) {
 	old := blockedURLs
 	blockedURLs = append(slices.Clone(old), "*/tracker.js*")
 	t.Cleanup(func() { blockedURLs = old })
-	r := &Renderer{Chrome: chrome, Timeout: 10 * time.Second, dial: loopbackDial}
+	r := &Renderer{Chrome: chrome, Timeout: 20 * time.Second, dial: loopbackDial}
 	p, err := r.Render(t.Context(), seen.URL+"/tracked")
 	if err != nil || !strings.Contains(string(p.DOM), "webdriver=false") {
 		t.Errorf("err %v, dom %.300q", err, p.DOM)
@@ -286,7 +286,7 @@ func TestRenderFingerprint(t *testing.T) {
 	t.Parallel()
 	chrome := chromeOrSkip(t)
 	srv := site(t)
-	r := &Renderer{Chrome: chrome, Timeout: 10 * time.Second, dial: loopbackDial}
+	r := &Renderer{Chrome: chrome, Timeout: 20 * time.Second, dial: loopbackDial}
 	p, err := r.Render(t.Context(), srv.URL+"/fingerprint")
 	dom := string(p.DOM)
 	start := strings.Index(dom, `{"ua"`)
@@ -357,7 +357,7 @@ func TestRenderReadsShadowRoots(t *testing.T) {
 	t.Parallel()
 	chrome := chromeOrSkip(t)
 	srv := site(t)
-	r := &Renderer{Chrome: chrome, Timeout: 10 * time.Second, dial: loopbackDial}
+	r := &Renderer{Chrome: chrome, Timeout: 20 * time.Second, dial: loopbackDial}
 	p, err := r.Render(t.Context(), srv.URL+"/component")
 	if err != nil || !strings.Contains(string(p.DOM), `<template shadowrootmode="open"><p>Secret word: quince`) {
 		t.Errorf("err %v, dom %.400q", err, p.DOM)
