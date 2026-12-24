@@ -93,14 +93,15 @@ func asideContent(n *html.Node) bool {
 	if attr(n, "role") == "note" {
 		return true
 	}
-	for _, name := range strings.Fields(strings.ToLower(attr(n, "class") + " " + attr(n, "aria-label"))) {
+	for name := range strings.FieldsSeq(strings.ToLower(attr(n, "class") + " " + attr(n, "aria-label"))) {
 		if slices.Contains(calloutNames, name) {
 			return true
 		}
 	}
 	text, linked, seen := 0, 0, 0
 	for d := range n.Descendants() {
-		if seen++; seen > maxAsideNodes {
+		seen++
+		if seen > maxAsideNodes {
 			break
 		}
 		switch {

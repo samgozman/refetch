@@ -186,6 +186,25 @@ func TestWaybackStep(t *testing.T) {
 	}
 }
 
+func TestLinkPreviewStep(t *testing.T) {
+	t0 := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	step := func(id, client, outcome string) store.Attempt {
+		return store.Attempt{Time: t0, FetchID: id, URL: "https://x.com/" + id, Host: "x.com", Client: client, Outcome: outcome, Status: 403}
+	}
+	r := Build(nil, []store.Attempt{
+		step("a", "chrome_like", "refused"), step("a", "link_preview", "ok"),
+		step("b", "chrome_like", "challenge"), step("b", "headless", "challenge"), step("b", "link_preview", "error"),
+	}, Options{Since: t0}, t0.Add(time.Minute))
+	if r.Fetches.OKBy["link_preview"] != 1 || r.Fetches.FailedBy["step 2 failed"] != 1 {
+		t.Errorf("a failed preview hides why the page failed: %+v", r.Fetches)
+	}
+	var buf bytes.Buffer
+	r.WriteText(&buf, Header{Version: "dev"})
+	if !strings.Contains(buf.String(), "link preview 1") {
+		t.Errorf("text:\n%s", buf.String())
+	}
+}
+
 func TestFetchesByVersion(t *testing.T) {
 	t0 := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 	at := func(id, version string) store.Attempt {

@@ -25,6 +25,7 @@ const (
 	ClientChromeLike  = "chrome_like"
 	ClientPlain       = "plain"        // the plain client as the first step (Impersonate off or fallback)
 	ClientPlainBackup = "plain_backup" // the plain client after the Chrome-like client errored or was refused
+	ClientPreview     = "link_preview" // the plain client under a chat app's link-preview agent, after a block
 	ClientStructured  = "structured"   // a JavaScript-only page's structured data, when nothing else read it
 )
 
@@ -77,8 +78,7 @@ type Page struct {
 	ErrorBody   []byte    // the body of the last answer with an HTTP error status, where an API says why
 }
 
-// Fetcher gets pages. The zero value impersonates Chrome first and ignores
-// robots.txt.
+// Fetcher gets pages. The zero value impersonates Chrome and ignores robots.txt.
 type Fetcher struct {
 	Impersonate   string        // ImpersonateAlways when empty
 	RespectRobots bool          // consult robots.txt before fetching
@@ -88,7 +88,8 @@ type Fetcher struct {
 	RawFiles      bool          // return a file that is neither text nor a document, such as an image, as its bytes, up to MaxDocBytes, instead of ErrNotText
 	Record        func(Attempt) // called after every attempt, if set
 
-	plain, chrome getter // tests replace them
+	plain, chrome getter // tests replace the getters
+	preview       func(ctx context.Context, url, userAgent string) (reply, error)
 	mu            sync.Mutex
 	robots        map[string]robotsEntry
 }
@@ -113,12 +114,10 @@ func (f *Fetcher) Get(ctx context.Context, rawURL string) (Page, error) {
 		return Page{}, err
 	}
 	var p Page
-	if f.RespectRobots && !f.allowed(ctx, rawURL) {
-		a := Attempt{URL: rawURL, Client: ClientPlain, Outcome: OutcomeDisallowed, Err: "disallowed by robots.txt"}
-		f.record(&p, &a)
-		return p, errors.New("disallowed by robots.txt")
+	err := f.disallowed(ctx, &p, rawURL)
+	if err != nil {
+		return p, err
 	}
-	var err error
 	switch f.Impersonate {
 	case ImpersonateOff:
 		err = f.try(ctx, &p, ClientPlain, rawURL)
@@ -140,10 +139,23 @@ func (f *Fetcher) Get(ctx context.Context, rawURL string) (Page, error) {
 	return p, err
 }
 
+// disallowed records and returns the robots.txt refusal of rawURL, if
+// RespectRobots is set and there is one.
+func (f *Fetcher) disallowed(ctx context.Context, p *Page, rawURL string) error {
+	if !f.RespectRobots || f.allowed(ctx, rawURL) {
+		return nil
+	}
+	f.record(p, &Attempt{URL: rawURL, Client: ClientPlain, Outcome: OutcomeDisallowed, Err: "disallowed by robots.txt"})
+	return errors.New("disallowed by robots.txt")
+}
+
 // try runs one client, appends its attempt to p and, on success, sets the
 // body.
 func (f *Fetcher) try(ctx context.Context, p *Page, client, rawURL string) error {
-	get := f.getter(client)
+	return f.tryWith(ctx, p, client, f.getter(client), rawURL)
+}
+
+func (f *Fetcher) tryWith(ctx context.Context, p *Page, client string, get getter, rawURL string) error {
 	start := time.Now()
 	r, err := get(ctx, rawURL)
 	status, body, ct := r.status, r.body, r.contentType
@@ -184,6 +196,9 @@ func (f *Fetcher) try(ctx context.Context, p *Page, client, rawURL string) error
 		default:
 			body, ct = []byte(md), TypeMarkdown
 		}
+	case client == ClientPreview && len([]rune(Text(body, ct))) < minTrimmed:
+		a.Outcome = OutcomeRefused
+		err = blockedError(fmt.Sprintf("the link preview is only a title (HTTP %d)", status))
 	case NeedsJS(body, ct):
 		a.Outcome = OutcomeNeedsJS
 		err = fmt.Errorf("page needs JavaScript to show its content (HTTP %d, %s client)", status, client)

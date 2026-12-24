@@ -133,6 +133,7 @@ type fetcher struct {
 	r         renderer     // the headless Chrome step
 	renderOff bool         // render = "off"
 	archive   bool         // archive = "wayback"; off in the zero value
+	preview   previewer    // the link-preview step; nil when off
 	st        *store.Store // nil when stats are off or the store could not open
 	via       string
 	stderr    io.Writer // where recording errors go (the MCP server's log)
@@ -148,6 +149,10 @@ type renderer interface {
 
 type pageGetter interface {
 	Get(ctx context.Context, url string) (fetch.Page, error)
+}
+
+type previewer interface {
+	Preview(ctx context.Context, url string) (fetch.Page, error)
 }
 
 // pagesFor builds the HTTP clients for the settings; tests replace it.
@@ -166,8 +171,14 @@ func newFetcher(ctx context.Context, cfg config.Config, via string, stderr io.Wr
 
 // newFetcherWith builds the fetcher on an already open store (nil = none).
 func newFetcherWith(cfg config.Config, st *store.Store, via string, stderr io.Writer) *fetcher {
+	pages := pagesFor(cfg)
+	var preview previewer
+	if cfg.LinkPreview == "auto" && cfg.Impersonate != fetch.ImpersonateOff {
+		preview, _ = pages.(previewer)
+	}
 	return &fetcher{
-		f:         pagesFor(cfg),
+		f:         pages,
+		preview:   preview,
 		r:         &render.Renderer{Timeout: cfg.RenderTimeout.Duration},
 		renderOff: cfg.Render == "off",
 		archive:   cfg.Archive == "wayback",
@@ -197,14 +208,17 @@ const (
 // get fetches one page: the HTTP clients first, then the headless Chrome
 // step when they got a challenge or a JavaScript-only page, or always with
 // renderAlways. A host that recently needed headless Chrome every time
-// goes to it first; a page none of them read, to the Wayback Machine. All
-// attempts are recorded under one fetch id.
+// goes to it first; a page they were kept from, to the site's link preview;
+// one still not read, to the Wayback Machine. All attempts are recorded under one fetch id.
 func (fr *fetcher) get(ctx context.Context, url string, mode renderMode) (fetch.Page, error) {
 	if !fetch.IsWebURL(url) {
 		return fetch.Page{}, fmt.Errorf("not an http(s) URL: %q", url)
 	}
 	url = cmp.Or(fetch.Rewrite(url), url)
 	p, err := fr.read(ctx, url, mode)
+	if fr.preview != nil && err != nil && ctx.Err() == nil && (p.Last.Outcome == fetch.OutcomeRefused || p.Last.Outcome == fetch.OutcomeChallenge) {
+		p, err = fr.viaPreview(ctx, url, p, err)
+	}
 	if fr.archiveWorthy(ctx, url, p, err) {
 		p, err = fr.viaArchive(ctx, url, p, err)
 	}
@@ -254,7 +268,7 @@ func (fr *fetcher) read(ctx context.Context, url string, mode renderMode) (fetch
 			p.Attempts, pageRoute = sp.Attempts, false
 		}
 		switch o := p.Last.Outcome; {
-		case err != nil && (o == fetch.OutcomeChallenge || o == fetch.OutcomeNeedsJS),
+		case err != nil && (o == fetch.OutcomeChallenge || o == fetch.OutcomeNeedsJS || p.Last.Status == http.StatusTooManyRequests),
 			mode == renderAlways && (err == nil && p.ContentType != fetch.TypeMarkdown || o == fetch.OutcomeRefused):
 			p, err = fr.renderStep(ctx, url, mode, p, err)
 		}
@@ -440,7 +454,7 @@ func (fr *fetcher) renderAttempt(ctx context.Context, url, host string) (fetch.A
 	a := fetch.Attempt{URL: url, Host: host, Client: render.Client}
 	start := time.Now()
 	rp, err := fr.r.Render(ctx, url)
-	a.Duration, a.Bytes = time.Since(start), len(rp.DOM)
+	a.Duration, a.Bytes, a.Status = time.Since(start), len(rp.DOM), rp.Status
 	switch {
 	case errors.Is(err, render.ErrNoChrome):
 		a.Outcome = render.OutcomeNoChrome
@@ -454,6 +468,11 @@ func (fr *fetcher) renderAttempt(ctx context.Context, url, host string) (fetch.A
 		a.Outcome, a.Err = fetch.OutcomeRefused, "headless Chrome got the site's block page"
 	case fetch.Challenge(http.StatusOK, rp.DOM):
 		a.Outcome, a.Err = fetch.OutcomeChallenge, "headless Chrome got the challenge page too"
+	case fetch.ErrorPage(rp.Status, rp.DOM):
+		a.Outcome, a.Err = fetch.OutcomeError, fmt.Sprintf("headless Chrome got an error page (HTTP %d)", rp.Status)
+		if fetch.Blocked(rp.Status, nil) {
+			a.Outcome = fetch.OutcomeRefused
+		}
 	case fetch.EmptyRendered(rp.DOM):
 		a.Outcome, a.Err = fetch.OutcomeNeedsJS, "the page was still empty after headless Chrome ran its scripts"
 	default:

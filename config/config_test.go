@@ -17,7 +17,8 @@ func TestDefaultsWithoutFile(t *testing.T) {
 	if c != Default() {
 		t.Errorf("got %+v", c)
 	}
-	if c.Impersonate != "always" || c.Render != "auto" || !c.Stats || c.RespectRobots || c.Mode != "nudge" || c.Archive != "wayback" {
+	if c.Impersonate != "always" || c.Render != "auto" || !c.Stats || c.RespectRobots || c.Mode != "nudge" || c.Archive != "wayback" ||
+		c.LinkPreview != "auto" || c.RenderTimeout.Duration != 25*time.Second {
 		t.Errorf("defaults changed: %+v", c)
 	}
 }
@@ -46,6 +47,7 @@ func TestInvalid(t *testing.T) {
 		"bad mode":    "mode = \"loud\"\n",
 		"unknown key": "impersonat = \"off\"\n",
 		"bad dur":     "timeout = \"soon\"\n",
+		"bad preview": "link_preview = \"slack\"\n",
 		"bad archive": "archive = \"archive.today\"\n",
 	} {
 		path := filepath.Join(dir, strings.ReplaceAll(name, " ", "_")+".toml")
@@ -113,7 +115,8 @@ func TestArchive(t *testing.T) {
 		t.Errorf("archive = \"off\" in the file: %+v, %v", c, err)
 	}
 	t.Setenv("REFETCH_ARCHIVE", "wayback")
-	if c, err := Load(); err != nil || c.Archive != "wayback" {
+	if c, err := Load(); err != nil || c.Archive != "wayback" ||
+		c.LinkPreview != "auto" || c.RenderTimeout.Duration != 25*time.Second {
 		t.Errorf("REFETCH_ARCHIVE=wayback over the file: %+v, %v", c, err)
 	}
 	t.Setenv("REFETCH_ARCHIVE", "on")

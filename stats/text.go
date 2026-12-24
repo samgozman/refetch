@@ -15,6 +15,7 @@ var clientNames = map[string]string{
 	"plain_backup": "plain backup",
 	"headless":     "headless Chrome",
 	"wayback":      "Wayback Machine",
+	"link_preview": "link preview",
 }
 
 // Header is context outside the report data.
