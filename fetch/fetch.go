@@ -233,9 +233,8 @@ func (p *Page) keep(address string, body []byte, ct string, raw bool, err error)
 	}
 }
 
-// unsureStatus reports an HTML answer whose status is neither the page nor
-// a plain no: a 2xx other than 200 (PubMed's cookie check is a 203) or an
-// unusual 4xx (AWS WAF's captcha is a 405). A browser often gets the page.
+// unsureStatus reports an HTML answer a browser often gets past: a 2xx other
+// than 200 (PubMed's cookie check is a 203) or an unusual 4xx (AWS WAF's 405).
 func unsureStatus(status int, body []byte, contentType string) bool {
 	switch status {
 	case http.StatusOK, http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusGone,
