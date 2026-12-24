@@ -402,7 +402,7 @@ func headless(fetches []fetch) Headless {
 			h.Ran++
 			ds = append(ds, f.headlessMS)
 			switch f.headless {
-			case "ok":
+			case "ok", "no_gain": // no_gain: it ran, and the HTTP clients' page was already whole
 				h.OK++
 			case "timeout":
 				h.TimedOut++

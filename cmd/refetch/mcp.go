@@ -284,7 +284,7 @@ func renderNote(p fetch.Page) string {
 		return ""
 	}
 	a := p.Attempts[len(p.Attempts)-1]
-	if a.Client != render.Client {
+	if a.Client != render.Client || a.Outcome == render.OutcomeNoGain {
 		return ""
 	}
 	if note := skipNote(p); note != "" {
