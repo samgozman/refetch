@@ -29,6 +29,7 @@ const (
 	OutcomeSkippedOff    = "skipped_off"     // render = "off"
 	OutcomeSkippedByCall = "skipped_by_call" // fetch_page(render: false)
 	OutcomeNoChrome      = "no_chrome"       // no Chrome or Chromium found
+	OutcomeNoGain        = "no_gain"         // a page the HTTP clients read, which Chrome showed no more of
 	OutcomeSkippedRoot   = "skipped_root"    // running as root outside Linux, where Chrome's sandbox cannot run
 )
 
@@ -43,8 +44,7 @@ var (
 	ErrSandbox  = errors.New("headless Chrome cannot start its sandbox here: the container blocks the user namespaces it needs (Docker's default seccomp profile does)")
 )
 
-// Renderer runs the user's Chrome headless, behind a local proxy on the
-// public-only dialer, and returns the DOM after the page's scripts ran.
+// Renderer runs the user's Chrome headless behind a local proxy on the public-only dialer.
 type Renderer struct {
 	Chrome  string        // binary; FindChrome() when empty
 	Timeout time.Duration // hard cap, Chrome start included; DefaultTimeout when zero

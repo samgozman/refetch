@@ -285,7 +285,30 @@ func (fr *fetcher) read(ctx context.Context, url string, mode renderMode) (fetch
 			return sp, nil
 		}
 	}
+	if err == nil && mode == renderAuto && !fr.renderOff && p.Last.Client != render.Client && fetch.Thin(p.Body, p.ContentType) {
+		p = fr.fuller(ctx, url, p)
+	}
 	return p, err
+}
+
+// fuller reads with headless Chrome a page the HTTP clients got as mostly
+// markup (an app that fills itself in), and keeps Chrome's when it shows
+// over twice the text; else the page stays as it was read.
+func (fr *fetcher) fuller(ctx context.Context, url string, p fetch.Page) fetch.Page {
+	a, rp := fr.renderAttempt(ctx, url, p.Last.Host)
+	if a.Outcome == render.OutcomeNoChrome || a.Outcome == render.OutcomeSkippedRoot {
+		return p
+	}
+	if a.Outcome == fetch.OutcomeOK {
+		base, _ := neturl.Parse(cmp.Or(p.URL, url))
+		if len(fetch.Markdown(rp.DOM, "text/html", base)) > 2*len(fetch.Markdown(p.Body, p.ContentType, base)) {
+			p.Attempts = append(p.Attempts, a)
+			return renderedPage(p, a, rp)
+		}
+		a.Outcome = render.OutcomeNoGain
+	}
+	p.Attempts = append(p.Attempts, a)
+	return p
 }
 
 // shellRoute is the site route a JavaScript-only page's markup names.
@@ -326,6 +349,11 @@ func (fr *fetcher) viaSite(ctx context.Context, url string, r *site.Route, p fet
 	a := fetch.Attempt{URL: url, Host: host, Client: site.Client}
 	var apiHost string
 	var asked, skipped, got429 bool
+	if poster, ok := fr.f.(interface {
+		PostJSON(ctx context.Context, url, userAgent string, body []byte) ([]byte, error)
+	}); ok {
+		r.Post = poster.PostJSON
+	}
 	start := time.Now()
 	md, err := r.Read(ctx, func(ctx context.Context, u string) ([]byte, error) {
 		_, apiHost = store.NormalizeURL(u)
