@@ -52,7 +52,7 @@ const (
 	DefaultUserAgent   = "refetch"
 	DefaultRobotsAgent = "refetch"
 	DefaultTimeout     = 20 * time.Second
-	MaxBytes           = 2 << 20
+	MaxBytes           = 5 << 20                        // news front pages pass 2 MB (CNBC 2.7 MB, Dec 2026)
 	TypeMarkdown       = "text/markdown; charset=utf-8" // the content type of a document read as Markdown
 	robotsTTL          = time.Hour
 )
