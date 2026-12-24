@@ -14,14 +14,15 @@ import (
 )
 
 type fakeRenderer struct {
-	dom   string
-	err   error
-	calls int
+	dom    string
+	status int
+	err    error
+	calls  int
 }
 
 func (f *fakeRenderer) Render(_ context.Context, url string) (render.Page, error) {
 	f.calls++
-	return render.Page{DOM: []byte(f.dom), URL: url + "#landed"}, f.err
+	return render.Page{DOM: []byte(f.dom), URL: url + "#landed", Status: f.status}, f.err
 }
 
 func TestRenderStep(t *testing.T) {
@@ -44,6 +45,9 @@ func TestRenderStep(t *testing.T) {
 		{"no Chrome", &fakeRenderer{err: render.ErrNoChrome}, false, false, render.OutcomeNoChrome, false, "Chrome not found"},
 		{"root", &fakeRenderer{err: render.ErrRoot}, false, false, render.OutcomeSkippedRoot, false, "runs as root"},
 		{"timeout", &fakeRenderer{err: render.ErrTimeout}, false, false, fetch.OutcomeTimeout, false, ""},
+		{"an error page", &fakeRenderer{dom: "<h1>Error 54113</h1><p>Varnish cache server, please go back.</p>", status: 403}, false, false, fetch.OutcomeRefused, false, ""},
+		{"a server error", &fakeRenderer{dom: "<h1>Something went wrong on our end</h1>", status: 500}, false, false, fetch.OutcomeError, false, ""},
+		{"a full page with an error status", &fakeRenderer{dom: rendered + strings.Repeat("<p>Release notes for every plan.</p>", 80), status: 403}, false, false, fetch.OutcomeOK, true, ""},
 		{"challenge again", &fakeRenderer{dom: "<html><title>Just a moment...</title><body>challenge-platform</body></html>"}, false, false, fetch.OutcomeChallenge, false, ""},
 	}
 	for _, tc := range cases {
@@ -79,6 +83,8 @@ func TestRenderModes(t *testing.T) {
 	rendered := "<html><body><h1>Rendered notes</h1><p>" + strings.Repeat("Filled in by scripts. ", 10) + "</p></body></html>"
 	refused := fetch.Page{Last: fetch.Attempt{URL: u, Client: fetch.ClientChromeLike, Outcome: fetch.OutcomeRefused, Status: 403}}
 	refused.Attempts = []fetch.Attempt{refused.Last}
+	limited := fetch.Page{Last: fetch.Attempt{URL: u, Client: fetch.ClientChromeLike, Outcome: fetch.OutcomeRefused, Status: 429}}
+	limited.Attempts = []fetch.Attempt{limited.Last}
 	cases := []struct {
 		name    string
 		page    fetch.Page
@@ -93,6 +99,7 @@ func TestRenderModes(t *testing.T) {
 		{"always renders a page the HTTP clients read", okPage(article), nil, renderAlways, &fakeRenderer{dom: rendered}, "Rendered notes", true, ""},
 		{"always renders a refused page", refused, errors.New("refused (HTTP 403)"), renderAlways, &fakeRenderer{dom: rendered}, "Rendered notes", true, ""},
 		{"auto leaves a refused page", refused, errors.New("refused (HTTP 403)"), renderAuto, &fakeRenderer{dom: rendered}, "refused", false, ""},
+		{"auto renders after a 429", limited, errors.New("refused (HTTP 429)"), renderAuto, &fakeRenderer{dom: rendered}, "Rendered notes", true, ""},
 		{"always falls back to the HTTP page", okPage(article), nil, renderAlways, &fakeRenderer{err: render.ErrTimeout}, "Release notes", false, "headless Chrome step failed: headless Chrome timed out"},
 		{"always without Chrome", okPage(article), nil, renderAlways, &fakeRenderer{err: render.ErrNoChrome}, "Release notes", false, "Chrome not found"},
 	}
@@ -109,7 +116,7 @@ func TestRenderModes(t *testing.T) {
 		if note := renderNote(p); tc.note == "" && note != "" || !strings.Contains(note, tc.note) {
 			t.Errorf("%s: note %q", tc.name, note)
 		}
-		if tc.mode == renderAuto && tc.r.calls != 0 {
+		if tc.mode == renderAuto && !tc.chrome && tc.r.calls != 0 {
 			t.Errorf("%s: Chrome ran", tc.name)
 		}
 	}

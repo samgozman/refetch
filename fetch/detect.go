@@ -8,8 +8,7 @@ import (
 	"strings"
 )
 
-// challengeMarkers: Cloudflare, DataDome, PerimeterX, Imperva, Akamai,
-// Reddit, and Anubis by its element ids, as sites reword and translate it.
+// challengeMarkers: Cloudflare, DataDome, PerimeterX, Imperva, Akamai, Reddit, Anubis (its ids, as sites reword it).
 var challengeMarkers = []string{
 	"challenge-platform", "cf-browser-verification", "cf_chl_", "<title>just a moment...</title>",
 	"attention required! | cloudflare", "captcha-delivery.com", "px-captcha", "_incapsula_resource",
@@ -19,9 +18,8 @@ var challengeMarkers = []string{
 
 const maxChallengeText = 2000
 
-// Challenge reports whether a response is a bot challenge rather than the
-// page: HTTP 503, HTTP 202 (AWS WAF answers a GET with an empty 202 and a
-// challenge script), or a page with little text carrying a challenge
+// Challenge reports a bot challenge in place of the page: HTTP 503, HTTP 202
+// (AWS WAF, with an empty body and a challenge script), or a page with little text carrying a challenge
 // marker: bot managers inject their scripts into real pages too (The
 // Atlantic's articles load /cdn-cgi/challenge-platform/scripts/).
 func Challenge(status int, body []byte) bool {
@@ -65,20 +63,17 @@ var jsNotices = []string{
 	"javascript must be enabled", "turn on javascript",
 }
 
-// wallNotices are what a page tells a browser it will not run in. They are
-// looked for in the text it shows, as scripts carry them for other browsers.
+// wallNotices are looked for only in the text a page shows: scripts carry them for other browsers.
 var wallNotices = []string{
 	"javascript is not available", "javascript is disabled in", "browser isn't compatible", "browser is not compatible",
 	"browser isn't supported", "browser is not supported", "unsupported browser",
 }
 
-// maxNoticeText is the longest page taken for such a notice and its links.
-const maxNoticeText = 1000
+const maxNoticeText = 1000 // the longest page taken for such a notice and its links
 
-// NeedsJS reports a JavaScript-only shell: under 200 characters of text
-// plus an empty mount point, an enable-JavaScript notice or over 100 KB of
-// markup, or under 100 characters plus a script (a proof-of-work page too);
-// or a short page that says the browser will not do (X, SoundCloud).
+// NeedsJS reports a JavaScript-only shell: under 200 characters of text plus an empty mount point, an
+// enable-JavaScript notice or over 100 KB of markup; under 100 plus a script; or a notice that the
+// browser will not do (X, SoundCloud).
 func NeedsJS(body []byte, contentType string) bool {
 	if contentType != "" && !strings.Contains(contentType, "html") {
 		return false
@@ -108,6 +103,11 @@ const shellBytes = 100 << 10
 func EmptyRendered(dom []byte) bool {
 	text := len([]rune(strings.TrimSpace(Text(dom, "text/html"))))
 	return text < 20 || (text < minTrimmed && len(dom) > shellBytes)
+}
+
+// ErrorPage reports a short page with an HTTP error status; some sites send their real, long ones with a 403.
+func ErrorPage(status int, body []byte) bool {
+	return status >= http.StatusBadRequest && len([]rune(Text(body, "text/html"))) < maxChallengeText
 }
 
 // Blocked reports an anti-bot refusal: HTTP 403 or 429, or a challenge.

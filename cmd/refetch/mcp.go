@@ -34,6 +34,7 @@ var clientNames = map[string]string{
 	fetch.ClientPlainBackup: "plain backup client",
 	render.Client:           "headless Chrome",
 	site.Client:             "site API",
+	fetch.ClientPreview:     "link preview",
 	fetch.ClientStructured:  "structured data",
 	archiveClient:           "Wayback Machine",
 }
@@ -95,6 +96,9 @@ func fetchPage(ctx context.Context, fr *fetcher, dataDir string, in fetchInput) 
 		mode = renderNever
 	}
 	p, err := fr.get(ctx, in.URL, mode)
+	if err == nil && in.Format != formatText && !in.FullPage {
+		p = fr.servedMarkdown(ctx, in.URL, p)
+	}
 	if err != nil {
 		// The error can quote what the site sent (a redirect target), so it
 		// is one capped line.

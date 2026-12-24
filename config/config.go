@@ -28,6 +28,7 @@ type Config struct {
 	Mode          string   `toml:"mode"`           // nudge or inline (hook response)
 	UserAgent     string   `toml:"user_agent"`     // the plain client's User-Agent; empty = refetch/<version>
 	UseProxy      bool     `toml:"use_proxy"`      // connect through HTTPS_PROXY; a TLS-decrypting one replaces the Chrome handshake
+	LinkPreview   string   `toml:"link_preview"`   // auto or off: ask a site that blocked the page for its link preview
 	Archive       string   `toml:"archive"`        // wayback or off: look a page that cannot be read up at archive.org
 }
 
@@ -52,10 +53,11 @@ func Default() Config {
 	return Config{
 		Impersonate:   "always",
 		Render:        "auto",
-		RenderTimeout: Duration{15 * time.Second},
+		RenderTimeout: Duration{25 * time.Second},
 		Timeout:       Duration{20 * time.Second},
 		Stats:         true,
 		Mode:          "nudge",
+		LinkPreview:   "auto",
 		Archive:       "wayback",
 	}
 }
@@ -108,11 +110,12 @@ func Load() (Config, error) {
 
 func (c *Config) applyEnv(getenv func(string) string) error {
 	strs := map[string]*string{
-		"REFETCH_IMPERSONATE": &c.Impersonate,
-		"REFETCH_RENDER":      &c.Render,
-		"REFETCH_MODE":        &c.Mode,
-		"REFETCH_USER_AGENT":  &c.UserAgent,
-		"REFETCH_ARCHIVE":     &c.Archive,
+		"REFETCH_IMPERSONATE":  &c.Impersonate,
+		"REFETCH_RENDER":       &c.Render,
+		"REFETCH_MODE":         &c.Mode,
+		"REFETCH_USER_AGENT":   &c.UserAgent,
+		"REFETCH_LINK_PREVIEW": &c.LinkPreview,
+		"REFETCH_ARCHIVE":      &c.Archive,
 	}
 	for k, p := range strs {
 		if v := getenv(k); v != "" {
@@ -152,6 +155,7 @@ func (c Config) Validate() error {
 	check("impersonate", c.Impersonate, "always", "fallback", "off")
 	check("render", c.Render, "auto", "off")
 	check("mode", c.Mode, "nudge", "inline")
+	check("link_preview", c.LinkPreview, "auto", "off")
 	check("archive", c.Archive, "wayback", "off")
 	if c.Timeout.Duration <= 0 || c.RenderTimeout.Duration <= 0 {
 		errs = append(errs, errors.New("timeout and render_timeout must be positive"))
