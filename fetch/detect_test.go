@@ -51,6 +51,90 @@ func TestDetectFixtures(t *testing.T) {
 	}
 }
 
+func TestChallengeAnubis(t *testing.T) {
+	// The words are the site's to change and translate; the ids are Anubis's.
+	page := `<html><head><title>Un instant</title><script id="anubis_version" type="application/json">"1.27"</script>` +
+		`<script id="anubis_challenge" type="application/json">{"rules":{"algorithm":"fast"}}</script></head><body><h1>Un instant</h1><p>` +
+		strings.Repeat("Your browser is given a small calculation before the page opens. ", 15) + `</p></body></html>`
+	if !Challenge(200, []byte(page)) {
+		t.Error("an Anubis proof-of-work page is a challenge")
+	}
+	post := `<html><body><article><h1>How Anubis works</h1><p>` +
+		strings.Repeat("The page carries an element named anubis_challenge that the script reads. ", 40) + `</p></article></body></html>`
+	if Challenge(200, []byte(post)) {
+		t.Error("an article about Anubis is not one")
+	}
+}
+
+func TestNeedsJSNotices(t *testing.T) {
+	links := `<p><a href="/help">Help Center</a> <a href="/tos">Terms of Service</a> <a href="/privacy">Privacy Policy</a> <a href="/cookies">Cookie Policy</a> <a href="/ads">Ads info</a></p>`
+	for name, tc := range map[string]struct {
+		body string
+		want bool
+	}{
+		"X": {`<h1>JavaScript is not available.</h1><p>We’ve detected that JavaScript is disabled in this browser. ` +
+			`Please enable JavaScript or switch to a supported browser to continue. You can see a list of supported browsers in our Help Center.</p>` + links, true},
+		"SoundCloud": {`<p>Your current browser isn't compatible with SoundCloud. Please download one of our supported browsers. Need help? ` +
+			`Chrome, Firefox, Safari, Edge. Sorry! Something went wrong. Is your network connection unstable or browser outdated?</p>` + links, true},
+		"typographic apostrophe": {`<p>Your browser isn’t supported.</p>` + strings.Repeat(links, 3), true},
+		"an article that says so": {`<article><h1>Why pages say JavaScript is not available</h1><p>` +
+			strings.Repeat("The notice shows when a page is all scripts and the reader runs none. ", 20) + `</p></article>`, false},
+		"only in a script": {`<p>` + strings.Repeat("The orchard opens at nine every day in May. ", 8) +
+			`</p><script>var m = "Your browser is not supported";</script>`, false},
+	} {
+		if got := NeedsJS([]byte("<html><body>"+tc.body+"</body></html>"), "text/html"); got != tc.want {
+			t.Errorf("%s: NeedsJS = %v", name, got)
+		}
+	}
+}
+
+func TestChallengeVendors(t *testing.T) {
+	words := strings.Repeat("Sign in to post a review of this paper. ", 4)
+	for name, tc := range map[string]struct {
+		page string
+		want bool
+	}{
+		"Fastly":                    {`<title>Client Challenge</title><script src="/_fs-ch-1T1wmsGa/script.js"></script><p>A required part of this site couldn’t load.</p>`, true},
+		"Turnstile":                 {`<title>Verifying your browser</title><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script><p>Complete the check below.</p>`, true},
+		"Turnstile on a login form": {`<script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script><form><input type="password"></form><p>` + words + `</p>`, false},
+		"redirect check":            {`<title>Checking your browser - reCAPTCHA</title><p>Checking your browser before accessing example.gov ...</p>`, true},
+	} {
+		if got := Challenge(200, []byte("<html>"+tc.page+"</html>")); got != tc.want {
+			t.Errorf("%s: Challenge = %v", name, got)
+		}
+	}
+}
+
+func TestNeedsJSSearchPage(t *testing.T) {
+	// Google answers a client without scripts with a notice in the reader's language.
+	page := `<html><body><noscript><meta content="0;url=/httpservice/retry/enablejs?sei=x" http-equiv="refresh"></noscript><p>` +
+		strings.Repeat("თუ წვდომა გიჭირთ, გთხოვთ დააწკაპუნეთ აქ. ", 6) + `</p></body></html>`
+	short := `<html><body><noscript><meta content="0;url=/httpservice/retry/enablejs?sei=x" http-equiv="refresh"></noscript>` +
+		`<p>If you're having trouble accessing Google Search, please click here, or send feedback, and we will look into it.</p></body></html>`
+	if !NeedsJS([]byte(page), "text/html") || !NeedsJS([]byte(short), "text/html") {
+		t.Error("a search page that redirects readers without scripts needs them")
+	}
+}
+
+func TestThin(t *testing.T) {
+	markup := strings.Repeat(`<div class="grid__cell" data-a="1"><span></span></div>`, 2500)
+	for name, tc := range map[string]struct {
+		body string
+		want bool
+	}{
+		"an app's page":  {"<html><body><h1>keyboard</h1><p>skip to main content</p>" + markup + "</body></html>", true},
+		"a short page":   {"<html><body><h1>About</h1><p>We sell keyboards.</p></body></html>", false},
+		"a long article": {"<html><body><p>" + strings.Repeat("The valley holds forty kinds of songbird. ", 60) + "</p>" + markup + "</body></html>", false},
+	} {
+		if got := Thin([]byte(tc.body), "text/html"); got != tc.want {
+			t.Errorf("%s: Thin = %v", name, got)
+		}
+	}
+	if Thin([]byte(strings.Repeat("a,b,c\n", 40000)), "text/csv") {
+		t.Error("a data file is not a thin page")
+	}
+}
+
 func TestBlockPage(t *testing.T) {
 	for name, want := range map[string]bool{
 		"cloudflare-block.html": true, "imperva-block.html": true, "f5-rejected.html": true,

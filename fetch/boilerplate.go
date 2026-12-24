@@ -1,6 +1,7 @@
 package fetch
 
 import (
+	"slices"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -45,8 +46,10 @@ func (m *markdown) markBoilerplate(n *html.Node, inArticle bool, depth int) bool
 
 func isFurniture(n *html.Node, inArticle bool) bool {
 	switch n.DataAtom {
-	case atom.Nav, atom.Aside:
+	case atom.Nav:
 		return true
+	case atom.Aside:
+		return !inArticle || !asideContent(n)
 	case atom.Header, atom.Footer:
 		return !inArticle
 	case atom.Html, atom.Body:
@@ -69,6 +72,52 @@ func isFurniture(n *html.Node, inArticle bool) bool {
 		}
 	}
 	return false
+}
+
+// calloutNames are classes and labels docs sites give a note set off from
+// the text around it.
+var calloutNames = []string{"note", "tip", "caution", "warning", "danger", "important", "callout", "admonition"}
+
+// Limits of asideContent: the least text that reads as prose, and the
+// elements looked at.
+const (
+	minAsideProse = 80
+	maxAsideNodes = 2000
+)
+
+// asideContent reports whether an <aside> inside the content is part of it,
+// as docs sites write callouts and code samples, rather than related links
+// or a signup form: it is named a callout, holds code, or is prose, with no
+// form and under a third of its text in links.
+func asideContent(n *html.Node) bool {
+	if attr(n, "role") == "note" {
+		return true
+	}
+	for name := range strings.FieldsSeq(strings.ToLower(attr(n, "class") + " " + attr(n, "aria-label"))) {
+		if slices.Contains(calloutNames, name) {
+			return true
+		}
+	}
+	text, linked, seen := 0, 0, 0
+	for d := range n.Descendants() {
+		seen++
+		if seen > maxAsideNodes {
+			break
+		}
+		switch {
+		case d.DataAtom == atom.Pre:
+			return true
+		case d.DataAtom == atom.Form:
+			return false
+		case d.Type == html.TextNode && !skipped(d.Parent):
+			size := len(oneLineText(d.Data))
+			text += size
+			if d.Parent.DataAtom == atom.A || d.Parent.Parent != nil && d.Parent.Parent.DataAtom == atom.A {
+				linked += size
+			}
+		}
+	}
+	return text >= minAsideProse && linked*3 < text
 }
 
 // articleOwn are furniture names that, inside an article, are the

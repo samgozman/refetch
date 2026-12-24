@@ -23,10 +23,14 @@ type Getter func(ctx context.Context, url string) ([]byte, error)
 // ErrRateLimited marks a read refused for the API's rate limit, as HTTP 429 is.
 var ErrRateLimited = errors.New("rate limited")
 
+// Poster sends a JSON body to one public URL under a user agent.
+type Poster func(ctx context.Context, url, userAgent string, body []byte) ([]byte, error)
+
 // Route reads one page through its site's API.
 type Route struct {
 	Name string // the API, as the result names it: "Stack Exchange API"
 	Read func(ctx context.Context, get Getter) (markdown string, err error)
+	Post Poster // the caller's, for a route that needs one; nil when it has none
 }
 
 // ForURL is the route for a page known by its address, read instead of it.
@@ -35,7 +39,7 @@ func ForURL(raw string) *Route {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil
 	}
-	return cmp.Or(stackExchange(u), bluesky(u), medium(u))
+	return cmp.Or(stackExchange(u), bluesky(u), medium(u), x(u), githubFile(u), hackerNews(u))
 }
 
 // ForPage is the route for a page its markup names, read after it.

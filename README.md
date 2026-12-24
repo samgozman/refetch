@@ -124,11 +124,15 @@ flowchart TD
 
     subgraph FetchPage ["fetch_page, refetch's MCP tool"]
         Client["1. Chrome-like client<br/>Chrome TLS fingerprint, about 1 s"]
-        Client -- "challenge or<br/>JavaScript-only page" --> Headless["2. Headless Chrome<br/>your installed Chrome, 15 s at most"]
+        Client -- "challenge or<br/>JavaScript-only page" --> Headless["2. Headless Chrome<br/>your installed Chrome, 25 s at most"]
         Client -- "page" --> Text["Page as Markdown"]
         Headless -- "page" --> Text
-        Client -- "HTTP 403/429<br/>or error" --> Wayback["3. Wayback Machine<br/>latest archived copy, 20 s at most"]
-        Headless -- "still blocked" --> Wayback
+        Client -- "HTTP 403" --> Preview["3. Link preview<br/>as chat apps ask for it, 10 s at most"]
+        Client -- "HTTP 429" --> Headless
+        Headless -- "still blocked" --> Preview
+        Preview -- "page" --> Text
+        Preview -- "still blocked" --> Wayback["4. Wayback Machine<br/>latest archived copy, 20 s at most"]
+        Client -- "error" --> Wayback
         Wayback -- "snapshot" --> Text
         Wayback -- "none" --> Handoff["Hand-off: why it failed"]
     end
@@ -151,10 +155,16 @@ show how often each path was taken. Step by step:
    TLS or protocol errors and for a plain 403 or 429: some sites refuse a
    browser look-alike from an address that sends them many requests, yet
    serve an honest client.
-4. For a challenge or JavaScript-only page, it runs your installed Chrome or
-   Chromium headless, for 15 s at most. It reads the page once it has loaded
-   and its text stops changing, or, for a page that never finishes loading,
-   whatever it shows at the deadline. It scrolls a few screens first, for
+4. For a challenge, a JavaScript-only page or an HTTP 429, it runs your
+   installed Chrome or Chromium headless, for 25 s at most. So it does for
+   an answer that is neither the page nor a plain no: a cookie check sent as
+   HTTP 203 (PubMed), a firewall's HTTP 405 (AWS WAF). A page of over 100 KB
+   that shows under 1,500 characters (a shop's search, a photo wall) is
+   read again with Chrome too, and the fuller of the two is kept. It reads the page
+   once it has loaded and its text stops changing, or, for a page that never
+   finishes loading, whatever it shows after 12 s. A challenge gets 18 s to
+   clear itself (Cloudflare's often takes 12 to 17 s; Anubis's proof of work
+   about 3 s), and the page behind it is then given time to load. It scrolls a few screens first, for
    content that loads as it comes into view. Ad and analytics hosts are
    blocked and images are not downloaded. Chrome shows pages the user agent,
    client hints and screen of a regular window of the installed version, in
@@ -164,16 +174,22 @@ show how often each path was taken. Step by step:
    tab whose request headers are ordered differently, as sites disagree on
    which order they let through; refetch never solves a captcha. A challenge
    counts even when it comes as a 403, as Cloudflare's does (`cf-mitigated:
-   challenge`). A plain 403 or 429 skips this step, and so does a machine
+   challenge`). A plain 403 skips this step, and so does a machine
    without Chrome. A host whose last two fetches in the past week only
    headless Chrome could read goes straight to it (this needs `stats` on, as
    it reads the stats database); the HTTP clients still run if it fails.
-5. If both steps fail (a refusal, a challenge, an error page, a dead host),
-   refetch looks the URL up at the Wayback Machine and reads its latest
+5. If the site still refuses or challenges it, refetch asks for the page the
+   way Slack and then iMessage do to preview a link, which many sites answer
+   with the full page. The result says it is the link preview, which can
+   differ from what a browser shows; one with only a title is not used.
+   `link_preview = "off"` turns this step off, and so does
+   `impersonate = "off"`.
+6. If every live step fails (a refusal, a challenge, an error page, a dead
+   host), refetch looks the URL up at the Wayback Machine and reads its latest
    snapshot saved with HTTP 200, within 20 s. The result says it is an
    archived copy, gives its date and why the live page failed, and warns that
    it may be out of date. `archive = "off"` turns this step off.
-6. If there is no snapshot either, the result says why and suggests a
+7. If there is no snapshot either, the result says why and suggests a
    browser tool if you have one.
 
 `fetch_page` returns a page as Markdown: headings, lists, links, tables and
@@ -192,6 +208,12 @@ layer; a scan has none) and Word, Excel and PowerPoint files (`.docx`,
 Links to Google Docs, Sheets, Slides and Drive files are read from their
 export addresses, as the editors' own pages hold no document text.
 
+Docs sites often link to a Markdown version of a page
+(`<link rel="alternate" type="text/markdown">`). `fetch_page` then reads that
+one, on the same host only, and says so: it is what the site wrote, with code
+samples that the page itself may build with scripts. `full_page: true` and
+`format: "text"` read the page itself.
+
 Some sites serve the same public content better through their own API, and
 `fetch_page` says when it used one:
 
@@ -205,12 +227,22 @@ Some sites serve the same public content better through their own API, and
   date, where the page shows a browser only the first posts.
 - GitHub issues and pull requests whose page hides comments behind "Load
   more" come from the REST API (60 anonymous requests an hour).
+- GitHub files (`/blob/` pages) come from their raw address, as the page
+  keeps the file's text where page text leaves it out. Markdown files come
+  as they are, others in a code block.
+- Hacker News stories and comments come from the search API Hacker News
+  points to (hn.algolia.com), with the whole thread, replies set in under
+  what they answer. The site itself turns automated readers away after a
+  few pages.
 - Bluesky profiles and posts come from Bluesky's public API, as the page is
   an empty JavaScript app for signed-out readers. A profile comes with its
   bio, counts and about 30 recent posts; a post with the posts it replies
   to and its replies, the author's own thread first. Posts show their date,
   counts, full links, image alt text and quoted posts. Accounts that show
   their posts only to signed-in users stay hidden.
+- X posts come from the oEmbed API X runs for sites that quote posts: the
+  text, author and date, without replies, counts or the rest of a long post.
+  Profiles are read from their page.
 - Mastodon profiles and posts, on any instance, come from that instance's
   REST API instead of its JavaScript app: a profile with its recent posts,
   a post with the posts it replies to and its replies, content warnings,
@@ -218,9 +250,12 @@ Some sites serve the same public content better through their own API, and
   anonymous API access gets its page read as before.
 - YouTube videos are read from the player data the watch page carries:
   title, channel, date, duration, views, category, keywords and the full
-  description with its timestamps. No extra request is made. Transcripts
-  are not included, as YouTube serves captions only with a token refetch
-  does not have.
+  description with its timestamps. The transcript follows, with a time
+  every half minute: written English captions if the video has them, else
+  generated ones. For it refetch asks YouTube's app API the way the Android
+  app does, then reads the captions that answer names: two more requests,
+  one of them a POST, the only one refetch sends. A video without captions,
+  or an answer refetch cannot use, leaves the rest as it is.
 - Medium posts come from the author's or publication's RSS feed, as Medium's
   pages challenge automated readers. The feed holds the full text of only
   the newest posts, about ten; for an older or member-only post, or a
@@ -297,13 +332,14 @@ another file. Everything is on by default.
 | --- | --- | --- | --- |
 | `impersonate` | `REFETCH_IMPERSONATE` | `"always"` | `"always"`: Chrome-like client first. `"fallback"`: plain client first, and the Chrome-like one only after a refusal or challenge. `"off"`: plain client only |
 | `render` | `REFETCH_RENDER` | `"auto"` | `"auto"`: headless Chrome when it is installed. `"off"`: never |
-| `render_timeout` | `REFETCH_RENDER_TIMEOUT` | `"15s"` | Hard cap for the headless Chrome step, Chrome start included |
+| `render_timeout` | `REFETCH_RENDER_TIMEOUT` | `"25s"` | Hard cap for the headless Chrome step, Chrome start included. Under about 20 s, slow Cloudflare challenges do not clear in time |
 | `timeout` | `REFETCH_TIMEOUT` | `"20s"` | Per HTTP client |
 | `respect_robots` | `REFETCH_RESPECT_ROBOTS` | `false` | `true` consults robots.txt before each fetch |
 | `stats` | `REFETCH_STATS` | `true` | `false` records nothing |
 | `mode` | `REFETCH_MODE` | `"nudge"` | `"inline"`: the hook fetches the page itself and puts its first 8,000 characters next to the failed result |
 | `user_agent` | `REFETCH_USER_AGENT` | `refetch/<version>` | The plain client's User-Agent |
 | `use_proxy` | `REFETCH_USE_PROXY` | `false` | `true` sends connections through `HTTPS_PROXY`, except to hosts `NO_PROXY` lists. Off by default because a proxy that decrypts TLS replaces the Chrome-like handshake with its own |
+| `link_preview` | `REFETCH_LINK_PREVIEW` | `"auto"` | `"auto"`: ask a site that blocked the page for it as Slack's and iMessage's link previews do. `"off"`: never |
 | `archive` | `REFETCH_ARCHIVE` | `"wayback"` | `"wayback"`: when a page cannot be read, look its URL up at the Wayback Machine (archive.org) and read the latest archived copy. `"off"`: never send failed URLs to archive.org |
 
 ```toml
@@ -330,8 +366,9 @@ To turn refetch off entirely, disable the plugin in `/plugin`.
 ## What refetch does, and your responsibility
 
 refetch reads pages with a Chrome TLS fingerprint, and reads challenge and
-JavaScript-only pages with your installed Chrome in headless mode. This gets
-it past some bot protection. You are responsible for following the terms of
+JavaScript-only pages with your installed Chrome in headless mode. A page
+that stays blocked is asked for under the user agents of Slack's and
+iMessage's link previews. This gets it past some bot protection. You are responsible for following the terms of
 the sites you read with it.
 
 These limits are always on, whatever the settings:
@@ -344,7 +381,7 @@ These limits are always on, whatever the settings:
   `render_timeout` and can make requests to public hosts, as in any browser.
 - No cookies are kept between calls: each render uses a throwaway Chrome
   profile.
-- Pages are capped at 2 MB, and PDF and office files at 32 MB.
+- Pages are capped at 5 MB, and PDF and office files at 32 MB.
 - Only failed reads go to archive.org: when refetch cannot read a page (in
   `fetch_page`, or in the hook with `mode = "inline"`), it sends that URL to
   archive.org to look for an archived copy, unless `archive = "off"`. It never

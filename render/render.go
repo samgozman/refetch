@@ -29,11 +29,12 @@ const (
 	OutcomeSkippedOff    = "skipped_off"     // render = "off"
 	OutcomeSkippedByCall = "skipped_by_call" // fetch_page(render: false)
 	OutcomeNoChrome      = "no_chrome"       // no Chrome or Chromium found
+	OutcomeNoGain        = "no_gain"         // a page the HTTP clients read, which Chrome showed no more of
 	OutcomeSkippedRoot   = "skipped_root"    // running as root outside Linux, where Chrome's sandbox cannot run
 )
 
 // DefaultTimeout is render_timeout's default: Chrome start included.
-const DefaultTimeout = 15 * time.Second
+const DefaultTimeout = 25 * time.Second
 
 // Errors Render returns.
 var (
@@ -43,13 +44,14 @@ var (
 	ErrSandbox  = errors.New("headless Chrome cannot start its sandbox here: the container blocks the user namespaces it needs (Docker's default seccomp profile does)")
 )
 
-// Renderer runs the user's Chrome headless, behind a local proxy on the
-// public-only dialer, and returns the DOM after the page's scripts ran.
+// Renderer runs the user's Chrome headless behind a local proxy on the public-only dialer.
 type Renderer struct {
 	Chrome  string        // binary; FindChrome() when empty
 	Timeout time.Duration // hard cap, Chrome start included; DefaultTimeout when zero
 
-	dial func(ctx context.Context, network, address string) (net.Conn, error) // tests replace it
+	// Tests replace these.
+	dial                    func(ctx context.Context, network, address string) (net.Conn, error)
+	loadWait, challengeWait time.Duration // defaultLoadWait and defaultChallengeWait when zero
 }
 
 // Render loads rawURL in a throwaway headless Chrome profile and returns
@@ -95,8 +97,8 @@ func (r *Renderer) Render(ctx context.Context, rawURL string) (Page, error) {
 		return Page{}, err
 	}
 	defer func() { _, _ = cmdW.Close(), replyR.Close() }()
-	t := &tab{c: newCDP(cmdW)}
-	t.c.attached = t.attached
+	t := &tab{c: newCDP(cmdW), loadWait: cmp.Or(r.loadWait, defaultLoadWait), challengeWait: cmp.Or(r.challengeWait, defaultChallengeWait)}
+	t.c.attached, t.c.answered = t.attached, t.answered
 	t.c.start(replyR)
 	page, err := t.drive(ctx, rawURL)
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // the browser and helpers that would outlive it
@@ -104,7 +106,7 @@ func (r *Renderer) Render(ctx context.Context, rawURL string) (Page, error) {
 	switch {
 	case err == nil:
 		return page, nil
-	case errors.Is(err, errNotCommitted), errors.Is(ctx.Err(), context.DeadlineExceeded):
+	case errors.Is(err, errNotCommitted), errors.Is(err, context.DeadlineExceeded), errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return Page{}, fmt.Errorf("%w after %s", ErrTimeout, timeout)
 	case bytes.Contains(stderr.buf.Bytes(), []byte("No usable sandbox")):
 		return Page{}, ErrSandbox

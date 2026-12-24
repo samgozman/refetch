@@ -4,6 +4,8 @@
 # no license file fails the script, except forks of Go's own packages, whose
 # files carry the Go Authors' BSD notice (listed in GO_FORKS).
 set -eu
+# One sort order on every machine: macOS and Linux differ on capital letters.
+export LC_ALL=C
 GO_FORKS="github.com/bogdanfinn/fhttp"
 # Go's LICENSE: in GOROOT, or (Homebrew moves it out) the identical text
 # every golang.org/x module ships.

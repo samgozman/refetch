@@ -17,8 +17,8 @@ var youtubeShorts = regexp.MustCompile(`^/shorts/([\w-]+)/?$`)
 
 // youtube reads a video page from the player data it carries for its
 // scripts: the HTML around it holds only the title and the footer, and a
-// browser's render only the player's controls. The data is in the page, so
-// the route asks for nothing more. A page without it (a consent wall, a
+// browser's render only the player's controls. The transcript takes two
+// more requests (see ytTranscript). A page without the data (a consent wall, a
 // removed video) has no route and comes back as it is.
 func youtube(u *url.URL, body []byte) *Route {
 	id := youtubeID(u)
@@ -29,10 +29,11 @@ func youtube(u *url.URL, body []byte) *Route {
 	if !playerResponse(body, &pr) || pr.Video.ID != id {
 		return nil
 	}
-	md := pr.markdown()
-	return &Route{Name: "YouTube page data", Read: func(context.Context, Getter) (string, error) {
-		return md, nil
-	}}
+	r := &Route{Name: "YouTube page data"}
+	r.Read = func(ctx context.Context, get Getter) (string, error) {
+		return pr.markdown(ytTranscript(ctx, id, get, r.Post)), nil
+	}
+	return r
 }
 
 func youtubeID(u *url.URL) string {
@@ -85,7 +86,7 @@ type ytPlayer struct {
 	} `json:"microformat"`
 }
 
-func (pr ytPlayer) markdown() string {
+func (pr ytPlayer) markdown(transcript string) string {
 	v, mf := pr.Video, pr.Microformat.Player
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n", oneLine(v.Title))
@@ -109,9 +110,14 @@ func (pr ytPlayer) markdown() string {
 	if st := pr.Playability.Status; st != "" && st != "OK" {
 		fmt.Fprintf(&b, "Not playable here: %s\n\n", oneLine(strings.TrimSpace(st+" "+pr.Playability.Reason)))
 	}
-	b.WriteString("No transcript: YouTube serves captions only with a token refetch does not have.\n")
+	if transcript == "" {
+		b.WriteString("No transcript: YouTube gave refetch no captions for this video.\n")
+	}
 	if d := strings.TrimSpace(v.Description); d != "" {
 		fmt.Fprintf(&b, "\n## Description\n\n%s\n", d)
+	}
+	if transcript != "" {
+		b.WriteString("\n" + transcript + "\n")
 	}
 	return strings.TrimSpace(b.String())
 }

@@ -312,13 +312,14 @@ func groupFetches(attempts []store.Attempt) []fetch {
 			f.headless, f.trigger, f.headlessMS = a.Outcome, cmp.Or(f.last, "remembered"), a.Duration.Milliseconds() // first: a host that needed it before
 		case "wayback":
 			f.wayback = a.Outcome
+		case "link_preview":
 		default:
 			f.last = a.Outcome
 		}
 		switch {
 		case a.Outcome == "ok":
 			f.ok, f.winner = true, a.Client
-		case f.ok, a.Client == "wayback": // a failed lookup leaves why the live page failed
+		case f.ok, a.Client == "wayback", a.Client == "link_preview": // a failed last resort leaves why the live page failed
 		case a.Client == "headless":
 			f.why = cmp.Or(stepTwoWhy[a.Outcome], "step 2 failed")
 		default:
@@ -401,7 +402,7 @@ func headless(fetches []fetch) Headless {
 			h.Ran++
 			ds = append(ds, f.headlessMS)
 			switch f.headless {
-			case "ok":
+			case "ok", "no_gain": // no_gain: it ran, and the HTTP clients' page was already whole
 				h.OK++
 			case "timeout":
 				h.TimedOut++

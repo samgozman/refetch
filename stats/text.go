@@ -15,6 +15,7 @@ var clientNames = map[string]string{
 	"plain_backup": "plain backup",
 	"headless":     "headless Chrome",
 	"wayback":      "Wayback Machine",
+	"link_preview": "link preview",
 }
 
 // Header is context outside the report data.
@@ -26,7 +27,7 @@ type Header struct {
 	RenderTimeout string // like "15s"
 }
 
-var triggerNames = map[string]string{"challenge": "challenge", "needs_js": "JS-only", "remembered": "remembered host"}
+var triggerNames = map[string]string{"challenge": "challenge", "needs_js": "JS-only", "ok": "thin page", "remembered": "remembered host"}
 
 // WriteText writes the report as the plain-text table refetch stats prints.
 func (r Report) WriteText(w io.Writer, h Header) {

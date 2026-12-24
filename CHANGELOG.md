@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.6.0](https://github.com/samgozman/refetch/compare/v0.5.1...v0.6.0) (2026-12-24)
+
+
+### Features
+
+* read a page that is mostly markup with headless Chrome, and keep the fuller text ([b0e1a33](https://github.com/samgozman/refetch/commit/b0e1a33bd8a5eff55802d06e6a4ce51e62b3bcce))
+* read GitHub files, Hacker News threads and YouTube transcripts from their APIs ([0906ed7](https://github.com/samgozman/refetch/commit/0906ed7e5727b7ba31968595ad7fa9a2972f158f))
+* read pages up to 5 MB, and document the new steps and routes ([db6187f](https://github.com/samgozman/refetch/commit/db6187ff300d644bacd48649cf5e5af0f3aa0d48))
+* read X posts from X's oEmbed API ([059a4be](https://github.com/samgozman/refetch/commit/059a4be265973e70aa903e1f90525c16fdaaaa73))
+* retry blocked pages as a link preview, read a site's own Markdown, render after HTTP 429 ([a207771](https://github.com/samgozman/refetch/commit/a2077717b136aea346aec2c68e97919122895f50))
+
+
+### Bug Fixes
+
+* clean links in a site's own Markdown by the rules for a page's ([70334f7](https://github.com/samgozman/refetch/commit/70334f78bb211598c5c1ae5637455ffceea34c5b))
+* clean two more link forms in a site's own Markdown ([6006f3d](https://github.com/samgozman/refetch/commit/6006f3d8b30d57e3c1beacc756ed354df1a07a46))
+* keep code samples, callouts and prose in an aside inside the content ([c386ec5](https://github.com/samgozman/refetch/commit/c386ec5fd717662a6d5669d9f750f5760a7dba65))
+* make links in a site's own Markdown absolute and safe, keep its address out of the header ([05829dc](https://github.com/samgozman/refetch/commit/05829dc316e6c14f596939ced67b6f62386c92ca))
+* send cookie checks, firewall answers and no-script notices to headless Chrome ([32e3a5a](https://github.com/samgozman/refetch/commit/32e3a5a5533bd1c80826c84a38a707169eff8cb4))
+* sort THIRD_PARTY_NOTICES the same way on every machine ([96ca5e9](https://github.com/samgozman/refetch/commit/96ca5e99bbecaf409d497292e71458981e539fd4))
+* tell Anubis challenges and unsupported-browser notices from the page ([738972d](https://github.com/samgozman/refetch/commit/738972d57813f18651ce0b7994644907a6dd57ed))
+* update golang.org/x/net to v0.64.0 for GO-2026-7051 ([7b83a3e](https://github.com/samgozman/refetch/commit/7b83a3e4375488aa9b9bfc94c9616ae034cc08fb))
+* wait out slow challenges and read the page behind them once it has loaded ([8ececd0](https://github.com/samgozman/refetch/commit/8ececd0d47dc2a5c329dc3174eb15fd4201b80fb))
+
 ## [0.5.1](https://github.com/samgozman/refetch/compare/v0.5.0...v0.5.1) (2026-11-30)
 
 

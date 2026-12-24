@@ -50,6 +50,9 @@ func runGet(ctx context.Context, cfg config.Config, args []string, stdout, stder
 		mode = renderAlways
 	}
 	p, err := fr.get(ctx, fs.Arg(0), mode)
+	if err == nil && *format == formatMarkdown && !*fullPage && !*raw {
+		p = fr.servedMarkdown(ctx, fs.Arg(0), p)
+	}
 	for _, a := range p.Attempts {
 		_, _ = fmt.Fprintf(stderr, "%-13s %-15s HTTP %-3d %8d B %6.2fs  %s\n", a.Client, a.Outcome, a.Status, a.Bytes, a.Duration.Seconds(), a.Err)
 	}
