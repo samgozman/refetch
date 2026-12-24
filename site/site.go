@@ -35,7 +35,7 @@ func ForURL(raw string) *Route {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil
 	}
-	return cmp.Or(stackExchange(u), bluesky(u), medium(u))
+	return cmp.Or(stackExchange(u), bluesky(u), medium(u), x(u))
 }
 
 // ForPage is the route for a page its markup names, read after it.
